@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'dart:math';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/local_setup_config_store.dart';
@@ -32,6 +35,45 @@ class SetupConfigNotifier extends StateNotifier<AppSetupConfig> {
 
   Future<void> reload() async {
     state = await store.load();
+  }
+
+  /// Android yükseltme koruması: eşleşmemiş (token'ı olmayan) eski `POS-WIN-01`
+  /// kimliğini benzersiz `POS-AND-<8_HEX>` kimliğine taşır ve kalıcı kaydeder.
+  /// Token'ı bulunan eşleşmiş cihazların kimliğini asla değiştirmez.
+  Future<AppSetupConfig> migrateLegacyAndroidDeviceIdIfUnpaired({
+    required Future<String?> Function(String deviceId) readDeviceToken,
+    bool? isAndroidOverride,
+    Random? random,
+  }) async {
+    final isAndroid = isAndroidOverride ?? Platform.isAndroid;
+    if (!isAndroid || state.deviceId != AppSetupConfig.legacyDefaultDeviceId) {
+      return state;
+    }
+
+    final String? existingToken;
+    try {
+      existingToken = await readDeviceToken(state.deviceId);
+    } catch (_) {
+      return state;
+    }
+    if (existingToken != null && existingToken.trim().isNotEmpty) {
+      return state;
+    }
+
+    final next = state.copyWith(
+      deviceId: AppSetupConfig.generateUniqueDeviceId(
+        isAndroid: true,
+        random: random,
+      ),
+      deviceName: state.deviceName == AppSetupConfig.defaultDeviceName
+          ? AppSetupConfig.defaultAndroidDeviceName
+          : state.deviceName,
+      isSetupCompleted: true,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    await store.save(next);
+    state = next;
+    return next;
   }
 
   Future<AppSetupConfig> completeInitialSetup({

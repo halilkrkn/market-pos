@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import '../../../core/constants/app_constants.dart';
 
 /// MARKET MMS — İşletme / Şube / Cihaz ve TLS Sabitleme Kurulum Yapılandırması.
@@ -8,8 +10,26 @@ import '../../../core/constants/app_constants.dart';
 class AppSetupConfig {
   static const String defaultTenantId = 'default-tenant';
   static const String defaultStoreId = 'default-store';
-  static const String defaultStoreName = 'Ana Şube';
+  static const String defaultStoreName = 'Marketim';
   static const String defaultDeviceName = 'MARKET MMS Kasa';
+  static const String defaultAndroidDeviceName = 'Android Kasa';
+  static const String legacyDefaultDeviceId = 'POS-WIN-01';
+
+  /// `Random.secure()` kullanarak platforma özel benzersiz cihaz kimliği üretir:
+  /// - Windows: `POS-WIN-<8 büyük hex karakter>`
+  /// - Android: `POS-AND-<8 büyük hex karakter>`
+  static String generateUniqueDeviceId({
+    required bool isAndroid,
+    Random? random,
+  }) {
+    final rng = random ?? Random.secure();
+    final prefix = isAndroid ? 'POS-AND-' : 'POS-WIN-';
+    final buffer = StringBuffer(prefix);
+    for (var i = 0; i < 8; i++) {
+      buffer.write(rng.nextInt(16).toRadixString(16).toUpperCase());
+    }
+    return buffer.toString();
+  }
 
   final bool isSetupCompleted;
   final String tenantId;
@@ -46,6 +66,23 @@ class AppSetupConfig {
             ? deviceId.trim()
             : AppConstants.defaultDeviceId,
         deviceName: defaultDeviceName,
+      );
+
+  /// İlk kurulumda platforma özel benzersiz `deviceId` ile otomatik hazır
+  /// yapılandırma oluşturur (`storeName = 'Marketim'`, `isSetupCompleted = true`).
+  factory AppSetupConfig.createAutomatic({
+    required bool isAndroid,
+    Random? random,
+    DateTime? now,
+  }) =>
+      AppSetupConfig(
+        isSetupCompleted: true,
+        tenantId: defaultTenantId,
+        storeId: defaultStoreId,
+        storeName: defaultStoreName,
+        deviceId: generateUniqueDeviceId(isAndroid: isAndroid, random: random),
+        deviceName: isAndroid ? defaultAndroidDeviceName : defaultDeviceName,
+        updatedAt: (now ?? DateTime.now()).toUtc(),
       );
 
   bool get hasPinnedCertificate =>

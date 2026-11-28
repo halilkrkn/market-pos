@@ -61,7 +61,12 @@ void main() {
           store: store,
           initialState: await store.load(),
         );
-        expect(notifier.state.isSetupCompleted, isFalse);
+        expect(notifier.state.isSetupCompleted, isTrue);
+        expect(notifier.state.storeName, 'Marketim');
+        expect(
+          notifier.state.deviceId,
+          matches(RegExp(r'^POS-(WIN|AND)-[0-9A-F]{8}$')),
+        );
 
         await notifier.completeInitialSetup(
           tenantId: 'tenant-anatolia',

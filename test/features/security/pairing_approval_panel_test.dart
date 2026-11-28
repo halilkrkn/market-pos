@@ -252,4 +252,178 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('QR oluşturulduğunda otomatik polling talebi getirir, Bağla QR temizler ve timer durur',
+      (tester) async {
+    var pending = <Map<String, dynamic>>[];
+    var requestPollCount = 0;
+    final approvedIds = <String>[];
+
+    final client = HubPairingAdminClient(
+      hubBaseUrl: 'https://127.0.0.1:8945',
+      readBearerToken: () => 'tok_owner_poll',
+      httpClient: MockClient((req) async {
+        if (req.url.path.endsWith('/pairing/session')) {
+          return http.Response(
+            jsonEncode({
+              'session_id': 'sess_auto_1',
+              'pairing_secret': 'sec_auto_1',
+              'hub_url': 'https://192.168.1.50:8945',
+              'ca_fingerprint': 'AA:BB',
+              'expires_at': DateTime.now()
+                      .toUtc()
+                      .add(const Duration(minutes: 5))
+                      .millisecondsSinceEpoch ~/
+                  1000,
+            }),
+            201,
+          );
+        }
+        if (req.url.path.endsWith('/requests')) {
+          requestPollCount++;
+          return http.Response(
+            jsonEncode({'requests': pending}),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path.endsWith('/approve')) {
+          final id = (jsonDecode(req.body) as Map)['session_id'] as String;
+          approvedIds.add(id);
+          pending = [];
+          return http.Response(jsonEncode({'status': 'APPROVED'}), 200);
+        }
+        return http.Response('{}', 404);
+      }),
+    );
+
+    await tester.pumpWidget(ProviderScope(
+      overrides: [hubPairingAdminClientProvider.overrideWithValue(client)],
+      child: MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: const Scaffold(
+          body: SingleChildScrollView(child: PairingApprovalPanel()),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('pairing_create_session_button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pairing_qr_image')), findsOneWidget);
+
+    // Telefon QR'ı okutmuş gibi bekleyen talep ekle ve manuel yenilemeye basmadan 2 sn ilerlet.
+    pending = [
+      {
+        'session_id': 'sess_auto_1',
+        'device_id': 'POS-AND-1234ABCD',
+        'name': 'Android Kasa',
+        'platform': 'android',
+        'fingerprint': 'FF:EE:DD',
+      },
+    ];
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+
+    expect(requestPollCount, greaterThanOrEqualTo(1));
+    expect(find.byKey(const Key('pairing_pending_row_sess_auto_1')), findsOneWidget);
+    expect(find.byKey(const Key('pairing_approve_sess_auto_1')), findsOneWidget);
+    expect(find.byKey(const Key('pairing_reject_sess_auto_1')), findsOneWidget);
+    expect(find.text('Bağla'), findsOneWidget);
+    expect(find.text('İptal'), findsOneWidget);
+
+    // [Bağla] tıklandığında onaylanır, QR temizlenir, yeşil başarı mesajı görünür ve timer durur.
+    await tester.ensureVisible(find.byKey(const Key('pairing_approve_sess_auto_1')));
+    await tester.tap(find.byKey(const Key('pairing_approve_sess_auto_1')));
+    await tester.pumpAndSettle();
+
+    expect(approvedIds, ['sess_auto_1']);
+    expect(find.byKey(const Key('pairing_qr_image')), findsNothing);
+    expect(find.text('Telefon başarıyla bağlandı.'), findsOneWidget);
+
+    final countAfterApprove = requestPollCount;
+    await tester.pump(const Duration(seconds: 6));
+    expect(requestPollCount, countAfterApprove);
+  });
+
+  testWidgets('QR otomatik polling sonrasında İptal talebi reddeder, QR temizler ve timer durur',
+      (tester) async {
+    var pending = <Map<String, dynamic>>[
+      {
+        'session_id': 'sess_rej_1',
+        'device_id': 'POS-AND-99887766',
+        'name': 'Şüpheli Telefon',
+        'platform': 'android',
+        'fingerprint': '11:22',
+      },
+    ];
+    var requestPollCount = 0;
+    final rejectedIds = <String>[];
+
+    final client = HubPairingAdminClient(
+      hubBaseUrl: 'https://127.0.0.1:8945',
+      readBearerToken: () => 'tok_owner_poll',
+      httpClient: MockClient((req) async {
+        if (req.url.path.endsWith('/pairing/session')) {
+          return http.Response(
+            jsonEncode({
+              'session_id': 'sess_rej_1',
+              'pairing_secret': 'sec_rej_1',
+              'hub_url': 'https://192.168.1.50:8945',
+              'ca_fingerprint': 'AA:BB',
+              'expires_at': DateTime.now()
+                      .toUtc()
+                      .add(const Duration(minutes: 5))
+                      .millisecondsSinceEpoch ~/
+                  1000,
+            }),
+            201,
+          );
+        }
+        if (req.url.path.endsWith('/requests')) {
+          requestPollCount++;
+          return http.Response(
+            jsonEncode({'requests': pending}),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path.endsWith('/reject')) {
+          final id = (jsonDecode(req.body) as Map)['session_id'] as String;
+          rejectedIds.add(id);
+          pending = [];
+          return http.Response(jsonEncode({'status': 'REJECTED'}), 200);
+        }
+        return http.Response('{}', 404);
+      }),
+    );
+
+    await tester.pumpWidget(ProviderScope(
+      overrides: [hubPairingAdminClientProvider.overrideWithValue(client)],
+      child: MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: const Scaffold(
+          body: SingleChildScrollView(child: PairingApprovalPanel()),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('pairing_create_session_button')));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+
+    await tester.ensureVisible(find.byKey(const Key('pairing_reject_sess_rej_1')));
+    await tester.tap(find.byKey(const Key('pairing_reject_sess_rej_1')));
+    await tester.pumpAndSettle();
+
+    expect(rejectedIds, ['sess_rej_1']);
+    expect(find.byKey(const Key('pairing_qr_image')), findsNothing);
+    expect(find.textContaining('reddedildi'), findsOneWidget);
+
+    final countAfterReject = requestPollCount;
+    await tester.pump(const Duration(seconds: 6));
+    expect(requestPollCount, countAfterReject);
+  });
 }

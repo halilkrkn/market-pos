@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -56,6 +58,8 @@ class PairingApprovalPanel extends ConsumerStatefulWidget {
 
 class _PairingApprovalPanelState extends ConsumerState<PairingApprovalPanel> {
   final _secretController = TextEditingController();
+  Timer? _pollingTimer;
+  bool _pollInFlight = false;
   List<PendingPairingRequest> _pending = const [];
   PairingSessionInfo? _session;
   HubReadinessSummary? _readiness;
@@ -65,8 +69,57 @@ class _PairingApprovalPanelState extends ConsumerState<PairingApprovalPanel> {
 
   @override
   void dispose() {
+    _stopPolling();
     _secretController.dispose();
     super.dispose();
+  }
+
+  void _startPolling() {
+    _stopPolling();
+    _pollingTimer = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => unawaited(_pollPendingRequests()),
+    );
+  }
+
+  void _stopPolling() {
+    _pollingTimer?.cancel();
+    _pollingTimer = null;
+  }
+
+  Future<void> _pollPendingRequests() async {
+    if (!mounted || _pollInFlight || _busy) return;
+    final activeSession = _session;
+    if (activeSession == null) {
+      _stopPolling();
+      return;
+    }
+    final expiresAt = activeSession.expiresAt;
+    if (expiresAt != null && DateTime.now().toUtc().isAfter(expiresAt.toUtc())) {
+      _stopPolling();
+      setState(() {
+        _session = null;
+        _tone = AppBadgeTone.warning;
+        _message = 'QR kodun süresi doldu. Yeni QR kod oluşturabilirsiniz.';
+      });
+      return;
+    }
+
+    _pollInFlight = true;
+    try {
+      final list = await ref
+          .read(hubPairingAdminClientProvider)
+          .listPendingRequests(adminSecret: _secretController.text);
+      if (!mounted) return;
+      setState(() => _pending = list);
+    } catch (e) {
+      ref.read(redactingLoggerProvider).warning(
+            'pairing',
+            'Bekleyen eşleştirme talepleri otomatik sorgulanamadı: ${e.runtimeType}',
+          );
+    } finally {
+      _pollInFlight = false;
+    }
   }
 
   Future<void> _run(
@@ -242,7 +295,10 @@ class _PairingApprovalPanelState extends ConsumerState<PairingApprovalPanel> {
                     ? null
                     : () => _run((c, s) async {
                         final session = await c.createSession(adminSecret: s);
-                        if (mounted) setState(() => _session = session);
+                        if (mounted) {
+                          setState(() => _session = session);
+                          _startPolling();
+                        }
                         return 'QR kod oluşturuldu. Telefondan "QR Kodu Okut ve Bağlan" ile tarayın.';
                       }),
                 icon: const Icon(Icons.qr_code_2_rounded),
@@ -337,6 +393,85 @@ class _PairingApprovalPanelState extends ConsumerState<PairingApprovalPanel> {
             ],
           ),
         ],
+        for (final r in _pending)
+          Padding(
+            padding: const EdgeInsets.only(top: MmsSpacing.sm),
+            child: Container(
+              key: Key('pairing_pending_row_${r.sessionId}'),
+              padding: const EdgeInsets.all(MmsSpacing.sm),
+              decoration: BoxDecoration(
+                color: colors.infoBg,
+                borderRadius: BorderRadius.circular(MmsRadius.md),
+                border: Border.all(color: colors.primary.withValues(alpha: 0.45)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${r.deviceName} (${r.platform}) · ${r.deviceId}\nAnahtar parmak izi: ${r.publicKeyFingerprint}',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: MmsSpacing.xs),
+                  SizedBox(
+                    height: 48,
+                    child: FilledButton(
+                      key: Key('pairing_approve_${r.sessionId}'),
+                      onPressed: _busy
+                          ? null
+                          : () => _run((c, s) async {
+                              final hadActiveSession = _session != null;
+                              await c.approve(
+                                sessionId: r.sessionId,
+                                adminSecret: s,
+                              );
+                              if (hadActiveSession ||
+                                  _session?.sessionId == r.sessionId) {
+                                _stopPolling();
+                                if (mounted) {
+                                  setState(() => _session = null);
+                                }
+                              }
+                              await _refresh(c, s);
+                              return hadActiveSession
+                                  ? 'Telefon başarıyla bağlandı.'
+                                  : '${r.deviceName} onaylandı. Telefon başarıyla bağlandı.';
+                            }),
+                      child: const Text('Bağla'),
+                    ),
+                  ),
+                  const SizedBox(width: MmsSpacing.xs),
+                  SizedBox(
+                    height: 48,
+                    child: OutlinedButton(
+                      key: Key('pairing_reject_${r.sessionId}'),
+                      onPressed: _busy
+                          ? null
+                          : () => _run((c, s) async {
+                              await c.reject(
+                                sessionId: r.sessionId,
+                                adminSecret: s,
+                              );
+                              if (_session?.sessionId == r.sessionId) {
+                                _stopPolling();
+                                if (mounted) {
+                                  setState(() => _session = null);
+                                }
+                              }
+                              await _refresh(c, s);
+                              return '${r.deviceName} reddedildi.';
+                            }),
+                      child: const Text('İptal'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         if (_message != null) ...[
           const SizedBox(height: MmsSpacing.sm),
           DiagnosticsInlineBanner(
@@ -345,55 +480,6 @@ class _PairingApprovalPanelState extends ConsumerState<PairingApprovalPanel> {
             message: _message!,
           ),
         ],
-        for (final r in _pending)
-          Padding(
-            padding: const EdgeInsets.only(top: MmsSpacing.sm),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${r.deviceName} (${r.platform}) · ${r.deviceId}\nAnahtar parmak izi: ${r.publicKeyFingerprint}',
-                    style: TextStyle(fontSize: 12.5, color: colors.textPrimary),
-                  ),
-                ),
-                SizedBox(
-                  height: 48,
-                  child: FilledButton(
-                    key: Key('pairing_approve_${r.sessionId}'),
-                    onPressed: _busy
-                        ? null
-                        : () => _run((c, s) async {
-                            await c.approve(
-                              sessionId: r.sessionId,
-                              adminSecret: s,
-                            );
-                            await _refresh(c, s);
-                            return '${r.deviceName} onaylandı. Cihaz bağlantıyı tamamlayacak.';
-                          }),
-                    child: const Text('Onayla'),
-                  ),
-                ),
-                const SizedBox(width: MmsSpacing.xs),
-                SizedBox(
-                  height: 48,
-                  child: OutlinedButton(
-                    key: Key('pairing_reject_${r.sessionId}'),
-                    onPressed: _busy
-                        ? null
-                        : () => _run((c, s) async {
-                            await c.reject(
-                              sessionId: r.sessionId,
-                              adminSecret: s,
-                            );
-                            await _refresh(c, s);
-                            return '${r.deviceName} reddedildi.';
-                          }),
-                    child: const Text('Reddet'),
-                  ),
-                ),
-              ],
-            ),
-          ),
         const SizedBox(height: MmsSpacing.sm),
         Material(
           type: MaterialType.transparency,

@@ -171,6 +171,10 @@ class BackgroundSyncCoordinator extends StateNotifier<SyncCoordinatorState> {
     _trailingReason = null;
   }
 
+  /// Manuel anında senkronizasyon kısayolu.
+  Future<SyncBatchResult?> syncNow() =>
+      triggerSync(reason: SyncTriggerReason.manual);
+
   /// Senkronizasyonu belirtilen tetikleyici nedeni ile başlatır veya devam eden işleme eklemler (Coalescing).
   Future<SyncBatchResult?> triggerSync({
     SyncTriggerReason reason = SyncTriggerReason.manual,

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
@@ -36,24 +37,44 @@ class InMemorySetupConfigStore implements SetupConfigStore {
 /// Üretim ortamı için `client_config.json` tabanlı atomik kurulum deposu.
 ///
 /// Yazma işlemleri `.tmp` geçici dosya + rename ile yarıda kalma riskine karşı korunur.
+/// İlk kurulumda dosya yoksa platforma özel benzersiz `deviceId` üretip kalıcı kaydeder.
 class FileSetupConfigStore implements SetupConfigStore {
   static const String defaultConfigFileName = 'client_config.json';
 
   final File configFile;
+  final bool? isAndroidOverride;
+  final Random? random;
 
-  FileSetupConfigStore({required this.configFile});
+  FileSetupConfigStore({
+    required this.configFile,
+    this.isAndroidOverride,
+    this.random,
+  });
 
-  factory FileSetupConfigStore.inDirectory(Directory dataDir) {
+  factory FileSetupConfigStore.inDirectory(
+    Directory dataDir, {
+    bool? isAndroidOverride,
+    Random? random,
+  }) {
     return FileSetupConfigStore(
       configFile: File(p.join(dataDir.path, defaultConfigFileName)),
+      isAndroidOverride: isAndroidOverride,
+      random: random,
     );
   }
+
+  bool get _isAndroid => isAndroidOverride ?? Platform.isAndroid;
 
   @override
   Future<AppSetupConfig> load() async {
     try {
       if (!await configFile.exists()) {
-        return AppSetupConfig.initial();
+        final created = AppSetupConfig.createAutomatic(
+          isAndroid: _isAndroid,
+          random: random,
+        );
+        await save(created);
+        return created;
       }
       final raw = await configFile.readAsString();
       if (raw.trim().isEmpty) {
@@ -67,6 +88,46 @@ class FileSetupConfigStore implements SetupConfigStore {
     } catch (_) {
       return AppSetupConfig.initial();
     }
+  }
+
+  /// Diskteki yapılandırmayı yükler; Android'de eşleşmemiş (token'ı olmayan)
+  /// eski `POS-WIN-01` kaydı varsa otomatik olarak `POS-AND-<8_HEX>` kimliğine
+  /// taşıyıp kaydeder. Zaten eşleşmiş (token'ı olan) cihazların `deviceId`
+  /// değerini ASLA değiştirmez.
+  Future<AppSetupConfig> loadAndMigrateDeviceIdentity({
+    required Future<String?> Function(String deviceId) readDeviceToken,
+    bool? isAndroidOverride,
+    Random? random,
+  }) async {
+    final config = await load();
+    final isAndroid = isAndroidOverride ?? _isAndroid;
+    if (!isAndroid || config.deviceId != AppSetupConfig.legacyDefaultDeviceId) {
+      return config;
+    }
+
+    final String? existingToken;
+    try {
+      existingToken = await readDeviceToken(config.deviceId);
+    } catch (_) {
+      return config;
+    }
+    if (existingToken != null && existingToken.trim().isNotEmpty) {
+      return config;
+    }
+
+    final migrated = config.copyWith(
+      deviceId: AppSetupConfig.generateUniqueDeviceId(
+        isAndroid: true,
+        random: random ?? this.random,
+      ),
+      deviceName: config.deviceName == AppSetupConfig.defaultDeviceName
+          ? AppSetupConfig.defaultAndroidDeviceName
+          : config.deviceName,
+      isSetupCompleted: true,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    await save(migrated);
+    return migrated;
   }
 
   @override

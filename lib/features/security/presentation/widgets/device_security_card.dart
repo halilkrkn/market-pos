@@ -17,6 +17,7 @@ import '../../../diagnostics/application/system_status_notifier.dart';
 import '../../../diagnostics/presentation/widgets/diagnostics_card_helpers.dart';
 import '../../../setup/setup_providers.dart';
 import '../../../sync/application/hub_connection_notifier.dart';
+import '../../../sync/sync_providers.dart';
 import '../../data/device_pairing_client.dart';
 import '../../domain/pairing_qr_payload.dart';
 
@@ -273,7 +274,19 @@ class _DeviceSecurityCardState extends ConsumerState<DeviceSecurityCard> {
       );
 
       await ref.read(deviceAuthProvider.notifier).loadForDevice(setup.deviceId);
+      await ref
+          .read(hubConnectionProvider.notifier)
+          .connectToManualAddress(hubUrl);
       await ref.read(deviceRoleProvider.notifier).refreshRole(force: true);
+      try {
+        await ref.read(systemStatusProvider.notifier).refreshStatus();
+        await ref.read(backgroundSyncCoordinatorProvider.notifier).syncNow();
+      } catch (syncErr) {
+        ref.read(redactingLoggerProvider).warning(
+              'pairing',
+              'Eşleşme sonrası anında senkronizasyon uyarısı: ${syncErr.runtimeType}',
+            );
+      }
       if (result.caSha256 != null && result.caSha256!.isNotEmpty) {
         _pinController.text = result.caSha256!;
         _syncedPinValue = result.caSha256!;
