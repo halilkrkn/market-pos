@@ -424,4 +424,9 @@ class MmsApiClient {
   void dispose() {
     _client.close();
   }
+
+  /// Yetkili OWNER cihazı için Hub iş verilerini sıfırlar (cihaz eşleştirme/Drive korunur).
+  Future<Map<String, dynamic>> resetHubBusinessData() {
+    return post('/api/v1/admin/reset-business-data', body: const <String, dynamic>{});
+  }
 }

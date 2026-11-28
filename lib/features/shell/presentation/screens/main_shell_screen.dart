@@ -28,11 +28,37 @@ import '../windows/windows_tray_providers.dart';
 /// ([MobileShellLayout]) navigasyon kabuklarını ayırır; aktif ekran durumu
 /// [activeDestinationProvider] üzerinden yönetilir ve tüm modüller ortak
 /// Riverpod state / domain katmanını tüketir.
-class MainShellScreen extends ConsumerWidget {
+class MainShellScreen extends ConsumerStatefulWidget {
   const MainShellScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MainShellScreen> createState() => _MainShellScreenState();
+}
+
+class _MainShellScreenState extends ConsumerState<MainShellScreen>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        ref.read(appUpdateAutoCheckEnabledProvider)) {
+      ref.read(appUpdateControllerProvider.notifier).checkForUpdatesIfDue();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final uiProfile = ref.watch(mmsUiProfileProvider);
     if (ref.watch(backupAutoScheduleLifecycleEnabledProvider)) {
       ref.watch(backupScheduleControllerProvider);
@@ -46,7 +72,7 @@ class MainShellScreen extends ConsumerWidget {
         backupState: ref.watch(backupScheduleControllerProvider),
       );
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!context.mounted) return;
+        if (!mounted) return;
         ref.read(windowsTrayControllerProvider.notifier).pushStatus(traySnapshot);
       });
     }

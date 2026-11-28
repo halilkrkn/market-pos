@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -79,15 +81,36 @@ class AppUpdateController extends StateNotifier<AppUpdateState> {
   final AppUpdateChecker checker;
   final AppUpdateInstaller installer;
   final TargetPlatform? platformOverride;
+  final bool autoCheckEnabled;
+  final Duration periodicInterval;
+  final Duration minAutoCheckInterval;
+  final DateTime Function() _clock;
+
+  Timer? _periodicTimer;
+  DateTime? _lastAutoCheckAt;
+  String? _dismissedVersion;
 
   AppUpdateController({
     required this.checker,
     required this.installer,
     this.platformOverride,
-  }) : super(const AppUpdateState());
+    this.autoCheckEnabled = false,
+    this.periodicInterval = const Duration(minutes: 30),
+    this.minAutoCheckInterval = const Duration(minutes: 5),
+    DateTime Function()? clock,
+  })  : _clock = clock ?? DateTime.now,
+        super(const AppUpdateState()) {
+    if (autoCheckEnabled) {
+      _periodicTimer = Timer.periodic(
+        periodicInterval,
+        (_) => unawaited(checkForUpdatesIfDue()),
+      );
+    }
+  }
 
   Future<void> checkForUpdates({bool silent = false}) async {
     if (state.isChecking || state.isDownloading) return;
+    _lastAutoCheckAt = _clock();
     state = state.copyWith(
       isChecking: true,
       errorMessage: silent ? state.errorMessage : null,
@@ -105,12 +128,31 @@ class AppUpdateController extends StateNotifier<AppUpdateState> {
 
     final hasNew = result.availability == AppUpdateAvailability.updateAvailable ||
         result.availability == AppUpdateAvailability.updateRequired;
+    final discoveredVersion = result.manifest?.latestVersion;
+    final shouldShowBanner =
+        hasNew && discoveredVersion != null && discoveredVersion != _dismissedVersion;
     state = state.copyWith(
       isChecking: false,
       lastResult: result,
       errorMessage: null,
-      bannerDismissed: hasNew ? false : state.bannerDismissed,
+      bannerDismissed: shouldShowBanner ? false : state.bannerDismissed,
     );
+  }
+
+  /// Arka plan / ön-plana-dönüş (resume) tetiklemeleri için soğuma süreli kontrol.
+  Future<void> checkForUpdatesIfDue() async {
+    if (!autoCheckEnabled) return;
+    if (state.isChecking ||
+        state.isDownloading ||
+        state.downloadProgress == 1.0) {
+      return;
+    }
+    final now = _clock();
+    final last = _lastAutoCheckAt;
+    if (last != null && now.difference(last) < minAutoCheckInterval) {
+      return;
+    }
+    await checkForUpdates(silent: true);
   }
 
   Future<void> downloadAndInstall() async {
@@ -157,7 +199,15 @@ class AppUpdateController extends StateNotifier<AppUpdateState> {
   }
 
   void dismissBanner() {
+    _dismissedVersion = state.availableManifest?.latestVersion;
     state = state.copyWith(bannerDismissed: true);
+  }
+
+  @override
+  void dispose() {
+    _periodicTimer?.cancel();
+    _periodicTimer = null;
+    super.dispose();
   }
 }
 
@@ -166,6 +216,7 @@ final appUpdateControllerProvider =
   return AppUpdateController(
     checker: ref.watch(appUpdateCheckerProvider),
     installer: ref.watch(appUpdateInstallerProvider),
+    autoCheckEnabled: ref.watch(appUpdateAutoCheckEnabledProvider),
   );
 });
 
@@ -177,6 +228,6 @@ final appUpdateStartupTriggerProvider = Provider<void>((ref) {
   ref.onDispose(() => disposed = true);
   Future<void>.microtask(() {
     if (disposed) return;
-    ref.read(appUpdateControllerProvider.notifier).checkForUpdates(silent: true);
+    ref.read(appUpdateControllerProvider.notifier).checkForUpdatesIfDue();
   });
 });

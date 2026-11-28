@@ -1347,6 +1347,7 @@ class SpikeServer {
             '/api/v1/backup/schedule',
             '/api/v1/backup/run',
             '/api/v1/backup/restore',
+            '/api/v1/admin/reset-business-data',
           ],
         ))
         .addHandler(_router.call);

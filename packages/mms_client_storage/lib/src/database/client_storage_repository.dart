@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
+import 'package:path/path.dart' as p;
 
 import 'client_database.dart';
 import '../models/cart_item_input.dart';
@@ -4213,5 +4215,66 @@ class ClientStorageRepository {
 
       return opsToRequeue.length;
     });
+  }
+
+  /// Yerel iş verilerini (ürün, kategori, satış, iade, stok hareketleri, Outbox)
+  /// cihaz eşleştirme ve kalıcı Hub bağlantı ayarlarına dokunmadan temizler.
+  ///
+  /// [backupDirectory] verilirse sıfırlama öncesinde `VACUUM INTO` ile
+  /// `pre_reset_client_<timestamp>.db` emniyet yedeği alır (fail-safe).
+  Future<String?> resetLocalBusinessData({Directory? backupDirectory}) async {
+    String? safetyBackupPath;
+    if (backupDirectory != null) {
+      if (!await backupDirectory.exists()) {
+        await backupDirectory.create(recursive: true);
+      }
+      final now = DateTime.now().toUtc();
+      final stamp =
+          '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}_${now.millisecond.toString().padLeft(3, '0')}';
+      final backupFile =
+          File(p.join(backupDirectory.path, 'pre_reset_client_$stamp.db'));
+      if (await backupFile.exists()) {
+        await backupFile.delete();
+      }
+      try {
+        await db.customStatement('PRAGMA wal_checkpoint(PASSIVE);');
+      } catch (_) {
+        // Bilgilendirme amaçlıdır; VACUUM INTO salt okunur tutarlıdır.
+      }
+      final escaped = backupFile.path.replaceAll("'", "''");
+      await db.customStatement("VACUUM INTO '$escaped';");
+      if (!await backupFile.exists() || await backupFile.length() == 0) {
+        throw StateError('Yerel sıfırlama öncesi emniyet yedeği alınamadı.');
+      }
+      safetyBackupPath = backupFile.path;
+    }
+
+    await db.transaction(() async {
+      await db.delete(db.localRefundItems).go();
+      await db.delete(db.localRefunds).go();
+      await db.delete(db.localSaleItems).go();
+      await db.delete(db.localSales).go();
+      await db.delete(db.localStockMovements).go();
+      await db.delete(db.localPriceHistory).go();
+      await db.delete(db.localProductBarcodes).go();
+      await db.delete(db.localProducts).go();
+      await db.customStatement('UPDATE local_categories SET parent_id = NULL;');
+      await db.delete(db.localCategories).go();
+      await db.delete(db.outboxOperations).go();
+
+      await db.update(db.clientSyncStates).write(
+            ClientSyncStatesCompanion(
+              currentClientSeq: const Value(0),
+              lastSyncedSeq: const Value(0),
+              lastServerSaleSeq: const Value(0),
+              lastProductSyncAt: const Value(null),
+              lastSalesSyncAt: const Value(null),
+              pendingSyncSessionId: const Value(null),
+              updatedAt: Value(DateTime.now()),
+            ),
+          );
+    });
+
+    return safetyBackupPath;
   }
 }

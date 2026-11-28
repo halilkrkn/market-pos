@@ -295,6 +295,14 @@ class LocalDatabaseService {
     });
   }
 
+  /// Yerel iş verilerini temizler; öncesinde `backups/pre_reset_client_*.db` emniyet kopyası alır.
+  Future<String?> resetLocalBusinessData() {
+    final backupDir = _databasePath == ':memory:'
+        ? null
+        : Directory(p.join(dataDirectoryPath, 'backups'));
+    return _repository.resetLocalBusinessData(backupDirectory: backupDir);
+  }
+
   /// Kontrollü geri yükleme (restore) öncesi canlı veritabanı bağlantılarını askıya alır.
   Future<void> suspendForRestore() async {
     if (_databasePath == ':memory:') {
@@ -1145,5 +1153,11 @@ class _TrackedClientStorageRepository extends ClientStorageRepository {
           startDate: startDate,
           endDate: endDate,
         ),
+      );
+
+  @override
+  Future<String?> resetLocalBusinessData({Directory? backupDirectory}) =>
+      _service.runOperation(
+        () => _delegate.resetLocalBusinessData(backupDirectory: backupDirectory),
       );
 }

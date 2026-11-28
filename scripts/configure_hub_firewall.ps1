@@ -1,4 +1,4 @@
-﻿param(
+param(
     [int]$TcpPort = 8945,
     [int]$UdpPort = 8946,
     [string]$Profile = "Private,Domain,Public",

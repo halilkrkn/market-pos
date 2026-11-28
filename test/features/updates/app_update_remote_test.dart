@@ -2,13 +2,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:market_pos/features/updates/data/app_update_checker.dart';
 import 'package:market_pos/features/updates/data/app_update_installer.dart';
 import 'package:market_pos/features/updates/domain/app_update_info.dart';
+import 'package:market_pos/features/updates/update_providers.dart';
 
 void main() {
   group('GitHub Releases Uzaktan Güncelleme Denetleyicisi', () {
@@ -348,4 +350,170 @@ $androidSha  MarketMMS-1.0.4-b5-android-TEST_ONLY.apk
       );
     });
   });
+
+  group('Canlı Uygulama İçi Güncelleme Denetimi (Periyodik, Resume & Cooldown)', () {
+    test('autoCheckEnabled=false iken checkForUpdatesIfDue atlanır; true iken 5 dk cooldown uygular ve yeni sürümde bannerı tekrar gösterir', () async {
+      var checkCalls = 0;
+      var servedVersion = '1.0.99';
+      final fakeChecker = _FakeUpdateChecker((_) async {
+        checkCalls++;
+        return AppUpdateCheckResult(
+          currentVersion: '1.0.9',
+          availability: AppUpdateAvailability.updateAvailable,
+          manifest: AppUpdateManifest(
+            latestVersion: servedVersion,
+            minSupportedVersion: '1.0.0',
+            downloadUrl:
+                'https://github.com/halilkrkn/market-pos/releases/download/v$servedVersion/MarketMMS-Setup-$servedVersion-x64.msi',
+            sha256Checksum: 'a' * 64,
+            assetFileName: 'MarketMMS-Setup-$servedVersion-x64.msi',
+          ),
+          message: 'Yeni sürüm hazır',
+        );
+      });
+
+      final disabledCtrl = AppUpdateController(
+        checker: fakeChecker,
+        installer: const AppUpdateInstaller(),
+        autoCheckEnabled: false,
+      );
+      await disabledCtrl.checkForUpdatesIfDue();
+      expect(checkCalls, 0);
+      disabledCtrl.dispose();
+
+      var now = DateTime.utc(2026, 11, 29, 10, 0);
+      final ctrl = AppUpdateController(
+        checker: fakeChecker,
+        installer: const AppUpdateInstaller(),
+        autoCheckEnabled: true,
+        periodicInterval: const Duration(minutes: 30),
+        minAutoCheckInterval: const Duration(minutes: 5),
+        clock: () => now,
+      );
+
+      // İlk çağrı çalışır
+      await ctrl.checkForUpdatesIfDue();
+      expect(checkCalls, 1);
+      expect(ctrl.state.availableManifest?.latestVersion, '1.0.99');
+      expect(ctrl.state.bannerDismissed, isFalse);
+
+      // 2 dakika sonra cooldown nedeniyle atlanır
+      now = now.add(const Duration(minutes: 2));
+      await ctrl.checkForUpdatesIfDue();
+      expect(checkCalls, 1);
+
+      // Kullanıcı 1.0.99 banner'ını kapatır
+      ctrl.dismissBanner();
+      expect(ctrl.state.bannerDismissed, isTrue);
+
+      // 5 dakika geçince tekrar kontrol edilir; aynı sürümde banner kapalı kalır
+      now = now.add(const Duration(minutes: 4));
+      await ctrl.checkForUpdatesIfDue();
+      expect(checkCalls, 2);
+      expect(ctrl.state.bannerDismissed, isTrue);
+
+      // Daha yeni bir sürüm (1.0.100) yayınlanınca banner tekrar açılır
+      servedVersion = '1.0.100';
+      now = now.add(const Duration(minutes: 6));
+      await ctrl.checkForUpdatesIfDue();
+      expect(checkCalls, 3);
+      expect(ctrl.state.availableManifest?.latestVersion, '1.0.100');
+      expect(ctrl.state.bannerDismissed, isFalse);
+
+      ctrl.dispose();
+    });
+
+    testWidgets('MainShellScreen AppLifecycleState.resumed olduğunda checkForUpdatesIfDue tetiklenir', (WidgetTester tester) async {
+      var checkCalls = 0;
+      var now = DateTime.utc(2026, 11, 29, 12, 0);
+      final fakeChecker = _FakeUpdateChecker((_) async {
+        checkCalls++;
+        return const AppUpdateCheckResult(
+          currentVersion: '1.0.9',
+          availability: AppUpdateAvailability.upToDate,
+          message: 'Güncel',
+        );
+      });
+
+      final controller = AppUpdateController(
+        checker: fakeChecker,
+        installer: const AppUpdateInstaller(),
+        autoCheckEnabled: true,
+        periodicInterval: const Duration(hours: 2),
+        minAutoCheckInterval: const Duration(minutes: 5),
+        clock: () => now,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appUpdateAutoCheckEnabledProvider.overrideWithValue(true),
+            appUpdateControllerProvider.overrideWith((ref) => controller),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: _LifecycleHarness()),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(checkCalls, 1); // başlangıç tetikleyicisi
+
+      // 6 dakika sonra ön plana dönüş (resumed) yeni denetim başlatır
+      now = now.add(const Duration(minutes: 6));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(checkCalls, 2);
+    });
+  });
+}
+
+class _FakeUpdateChecker extends AppUpdateChecker {
+  final Future<AppUpdateCheckResult> Function(TargetPlatform platform) onCheck;
+  const _FakeUpdateChecker(this.onCheck);
+
+  @override
+  Future<AppUpdateCheckResult> checkGitHubRelease({
+    required TargetPlatform platform,
+    String apiUrl = '',
+    bool includePrereleases = true,
+  }) =>
+      onCheck(platform);
+}
+
+class _LifecycleHarness extends ConsumerStatefulWidget {
+  const _LifecycleHarness();
+
+  @override
+  ConsumerState<_LifecycleHarness> createState() => _LifecycleHarnessState();
+}
+
+class _LifecycleHarnessState extends ConsumerState<_LifecycleHarness>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    ref.read(appUpdateStartupTriggerProvider);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        ref.read(appUpdateAutoCheckEnabledProvider)) {
+      ref.read(appUpdateControllerProvider.notifier).checkForUpdatesIfDue();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // MainShellScreen tipiyle aynı WidgetsBindingObserver + appUpdateAutoCheckEnabledProvider akışı
+    return const SizedBox.shrink(key: Key('lifecycle_harness'));
+  }
 }

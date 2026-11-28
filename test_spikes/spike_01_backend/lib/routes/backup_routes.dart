@@ -1083,6 +1083,112 @@ extension _BackupRoutes on SpikeServer {
       }
     });
 
+    // 6.13. PIN Korumalı İş Verisi Sıfırlama (Cihaz Eşleştirme & Drive Bağlantısı Korunur)
+    _router.post('/api/v1/admin/reset-business-data', (Request req) async {
+      final denied = await _verifyLoopbackOwnerOrAdmin(
+        req,
+        actionName: 'İş verilerini sıfırlama',
+      );
+      if (denied != null) return denied;
+
+      final actorId =
+          (req.context['authenticated_device_id'] as String?) ?? 'HUB_ADMIN';
+      final now = DateTime.now().toUtc();
+      final stamp =
+          '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}_${now.millisecond.toString().padLeft(3, '0')}';
+      final resetEpoch = 'reset_$stamp';
+      final backupFile = File(p.join(_backupTargetDir.path, 'pre_reset_$stamp.db'));
+
+      try {
+        final result = await writeQueue.enqueue(() async {
+          if (!await _backupTargetDir.exists()) {
+            await _backupTargetDir.create(recursive: true);
+          }
+          if (await backupFile.exists()) {
+            await backupFile.delete();
+          }
+          try {
+            await db.customStatement('PRAGMA wal_checkpoint(PASSIVE);');
+          } catch (e) {
+            stderr.writeln(
+              '[WARN] Reset öncesi WAL checkpoint atlandı: ${e.runtimeType}',
+            );
+          }
+          final escaped = backupFile.path.replaceAll("'", "''");
+          await db.customStatement("VACUUM INTO '$escaped';");
+          if (!await backupFile.exists() || await backupFile.length() == 0) {
+            throw StateError('Emniyet yedeği (VACUUM INTO) oluşturulamadı.');
+          }
+
+          await db.transaction(() async {
+            await db.delete(db.refundItems).go();
+            await db.delete(db.refunds).go();
+            await db.delete(db.saleItems).go();
+            await db.delete(db.sales).go();
+            await db.delete(db.stockMovements).go();
+            await db.delete(db.productPriceHistories).go();
+            await db.delete(db.productBarcodes).go();
+            await db.delete(db.products).go();
+            await db.customStatement('UPDATE categories SET parent_id = NULL;');
+            await db.delete(db.categories).go();
+            await db.delete(db.productSyncSessions).go();
+            await db.delete(db.processedOperations).go();
+
+            await db.update(db.devices).write(
+                  const DevicesCompanion(
+                    lastCommittedClientSeq: Value(0),
+                    maxSeenClientSeq: Value(0),
+                    lastCommittedAt: Value(null),
+                    lastProductSyncAt: Value(null),
+                  ),
+                );
+
+            await db.into(db.hubMetadata).insertOnConflictUpdate(
+                  HubMetadataCompanion(
+                    key: const Value('restore_epoch'),
+                    value: Value(resetEpoch),
+                    updatedAt: Value(now),
+                  ),
+                );
+
+            await db.into(db.deviceAuditLogs).insert(
+                  DeviceAuditLogsCompanion(
+                    deviceId: Value(actorId),
+                    action: const Value('BUSINESS_DATA_RESET'),
+                    details: Value(
+                      'epoch=$resetEpoch; safety_backup=${p.basename(backupFile.path)}',
+                    ),
+                  ),
+                );
+          });
+
+          return {
+            'status': 'OK',
+            'reset_epoch': resetEpoch,
+            'safety_backup_file': p.basename(backupFile.path),
+            'timestamp': now.toIso8601String(),
+          };
+        });
+
+        return Response.ok(
+          jsonEncode(result),
+          headers: {'content-type': 'application/json', 'cache-control': 'no-store'},
+        );
+      } catch (e) {
+        stderr.writeln(
+          '[ERROR] İş verileri sıfırlanırken hata: ${SpikeServer.redactLogText(e.toString())}',
+        );
+        return Response.internalServerError(
+          body: jsonEncode({
+            'error': 'BUSINESS_RESET_FAILED',
+            'code': 'ERR_BUSINESS_RESET_FAILED',
+            'message': 'İş verileri sıfırlanırken sunucu hatası oluştu; emniyet yedeği kontrol edilebilir.',
+          }),
+          headers: {'content-type': 'application/json', 'cache-control': 'no-store'},
+        );
+      }
+    });
+
     // 7. Kuyruk Metrikleri
     _router.get('/api/v1/metrics', (Request req) async {
       return Response.ok(

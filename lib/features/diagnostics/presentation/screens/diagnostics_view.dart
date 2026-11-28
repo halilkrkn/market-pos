@@ -21,6 +21,7 @@ import '../../application/failed_outbox_controller.dart';
 import '../../application/system_status_notifier.dart';
 import '../../domain/failed_outbox_item.dart';
 import '../../domain/system_status.dart';
+import '../widgets/database_reset_card.dart';
 import '../widgets/diagnostics_card_helpers.dart';
 import '../widgets/diagnostics_export_card.dart';
 import '../widgets/hub_connection_controls.dart';
@@ -246,6 +247,8 @@ class DiagnosticsView extends ConsumerWidget {
               const DeviceSecurityCard(mode: DeviceSecurityCardMode.advanced),
               const SizedBox(height: MmsSpacing.md),
               const DiagnosticsExportCard(),
+              const SizedBox(height: MmsSpacing.md),
+              const DatabaseResetCard(),
             ],
           ),
         ),

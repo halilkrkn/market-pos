@@ -113,14 +113,11 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
     final activeFilter = ref.read(salesHistoryProvider).filter;
     final initialRange =
         (activeFilter.startDate != null && activeFilter.endDate != null)
-            ? DateTimeRange(
-                start: activeFilter.startDate!,
-                end: activeFilter.endDate!,
-              )
-            : DateTimeRange(
-                start: now.subtract(const Duration(days: 7)),
-                end: now,
-              );
+        ? DateTimeRange(
+            start: activeFilter.startDate!,
+            end: activeFilter.endDate!,
+          )
+        : DateTimeRange(start: now.subtract(const Duration(days: 7)), end: now);
     final picked = await showDateRangePicker(
       context: context,
       firstDate: DateTime(now.year - 1),
@@ -182,21 +179,25 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
         _clearDateFilter();
         return;
       case _QuickReportRange.today:
-        ref.read(salesHistoryProvider.notifier).setFilter(
+        ref
+            .read(salesHistoryProvider.notifier)
+            .setFilter(
               currentFilter.copyWith(startDate: todayStart, endDate: todayEnd),
             );
         return;
       case _QuickReportRange.week:
-        final weekStart = todayStart.subtract(
-          Duration(days: now.weekday - 1),
-        );
-        ref.read(salesHistoryProvider.notifier).setFilter(
+        final weekStart = todayStart.subtract(Duration(days: now.weekday - 1));
+        ref
+            .read(salesHistoryProvider.notifier)
+            .setFilter(
               currentFilter.copyWith(startDate: weekStart, endDate: todayEnd),
             );
         return;
       case _QuickReportRange.month:
         final monthStart = DateTime(now.year, now.month, 1, 0, 0, 0);
-        ref.read(salesHistoryProvider.notifier).setFilter(
+        ref
+            .read(salesHistoryProvider.notifier)
+            .setFilter(
               currentFilter.copyWith(startDate: monthStart, endDate: todayEnd),
             );
         return;
@@ -210,7 +211,10 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
     return 'Tüm Zamanlar';
   }
 
-  Future<void> _exportCsv(SalesReportSummary summary, SaleHistoryFilter filter) async {
+  Future<void> _exportCsv(
+    SalesReportSummary summary,
+    SaleHistoryFilter filter,
+  ) async {
     if (_isExportingCsv) return;
     setState(() => _isExportingCsv = true);
     try {
@@ -225,11 +229,15 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
             p.join(userProfile, 'Documents', 'MarketMMS_Reports'),
           );
         } else {
-          final dataDir = ref.read(localDatabaseServiceProvider).dataDirectoryPath;
+          final dataDir = ref
+              .read(localDatabaseServiceProvider)
+              .dataDirectoryPath;
           targetDir = Directory(p.join(dataDir, 'reports'));
         }
       } else {
-        final dataDir = ref.read(localDatabaseServiceProvider).dataDirectoryPath;
+        final dataDir = ref
+            .read(localDatabaseServiceProvider)
+            .dataDirectoryPath;
         targetDir = Directory(p.join(dataDir, 'reports'));
       }
       await targetDir.create(recursive: true);
@@ -340,7 +348,10 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
             DropdownMenuItem(value: 'COMPLETED', child: Text('Tamamlandı')),
             DropdownMenuItem(value: 'CANCELLED', child: Text('İptal Edildi')),
             DropdownMenuItem(value: 'REFUNDED', child: Text('İade Edildi')),
-            DropdownMenuItem(value: 'PARTIALLY_REFUNDED', child: Text('Kısmi İade')),
+            DropdownMenuItem(
+              value: 'PARTIALLY_REFUNDED',
+              child: Text('Kısmi İade'),
+            ),
           ],
           onChanged: _onStatusFilterChanged,
         ),
@@ -396,7 +407,9 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
               if (state.isLoading)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: MmsSpacing.xl),
-                  child: AppLoadingState(message: 'Satış geçmişi yükleniyor...'),
+                  child: AppLoadingState(
+                    message: 'Satış geçmişi yükleniyor...',
+                  ),
                 )
               else if (state.sales.isEmpty)
                 const Padding(
@@ -427,15 +440,12 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
     }
 
     final desktopListWidget = state.isLoading
-        ? const AppLoadingState(
-            message: 'Satış geçmişi yükleniyor...',
-          )
+        ? const AppLoadingState(message: 'Satış geçmişi yükleniyor...')
         : state.sales.isEmpty
         ? const AppEmptyState(
             icon: Icons.inbox_outlined,
             title: 'Kriterlere uygun satış kaydı bulunamadı.',
-            description:
-                'Arama terimini veya ödeme/tarih filtrelerini değiştirmeyi deneyin.',
+            description: 'Arama terimini veya ödeme/tarih filtrelerini değiştirmeyi deneyin.',
           )
         : LayoutBuilder(
             builder: (context, constraints) {
@@ -763,7 +773,8 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
   }
 
   Widget _buildMobileSalesCards(BuildContext context, SalesHistoryState state) {
-    final isMobile = ref.watch(mmsUiProfileProvider).isMobile ||
+    final isMobile =
+        ref.watch(mmsUiProfileProvider).isMobile ||
         context.windowClass == MmsWindowClass.compact;
     return RefreshIndicator(
       onRefresh: () => ref.read(salesHistoryProvider.notifier).loadSales(),
@@ -972,12 +983,14 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
                     compact: true,
                   ),
                   AppBadge(
-                    label: 'Nakit: ${Money.formatCents(summary.cashNetTotalCents)}',
+                    label:
+                        'Nakit: ${Money.formatCents(summary.cashNetTotalCents)}',
                     tone: AppBadgeTone.success,
                     compact: true,
                   ),
                   AppBadge(
-                    label: 'Kart: ${Money.formatCents(summary.cardNetTotalCents)}',
+                    label:
+                        'Kart: ${Money.formatCents(summary.cardNetTotalCents)}',
                     tone: AppBadgeTone.info,
                     compact: true,
                   ),
@@ -1027,9 +1040,4 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
   }
 }
 
-enum _QuickReportRange {
-  all,
-  today,
-  week,
-  month,
-}
+enum _QuickReportRange { all, today, week, month }
