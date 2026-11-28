@@ -30,7 +30,9 @@ constexpr wchar_t kAutoStartValueName[] = L"MarketMMSClient";
 WindowsShellTray::WindowsShellTray(HWND hwnd,
                                    flutter::BinaryMessenger* messenger)
     : hwnd_(hwnd),
-      taskbar_created_msg_(RegisterWindowMessageW(L"TaskbarCreated")) {
+      taskbar_created_msg_(RegisterWindowMessageW(L"TaskbarCreated")),
+      show_existing_window_msg_(
+          RegisterWindowMessageW(L"MarketMMS_ShowExistingWindow")) {
   channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       messenger, kChannelName, &flutter::StandardMethodCodec::GetInstance());
 
@@ -154,6 +156,12 @@ std::optional<LRESULT> WindowsShellTray::HandleMessage(HWND hwnd,
                                                        UINT message,
                                                        WPARAM wparam,
                                                        LPARAM lparam) noexcept {
+  if (message == show_existing_window_msg_ &&
+      show_existing_window_msg_ != 0) {
+    RestoreAndFocusWindow();
+    return 0;
+  }
+
   if (message == taskbar_created_msg_ && taskbar_created_msg_ != 0) {
     if (tray_enabled_) {
       tray_icon_added_ = false;
@@ -165,14 +173,6 @@ std::optional<LRESULT> WindowsShellTray::HandleMessage(HWND hwnd,
   switch (message) {
     case WM_CLOSE:
       if (tray_enabled_ && !allow_close_) {
-        HideWindowToTray();
-        return 0;
-      }
-      break;
-
-    case WM_SYSCOMMAND:
-      if (tray_enabled_ && !allow_close_ &&
-          (wparam & 0xFFF0) == SC_MINIMIZE) {
         HideWindowToTray();
         return 0;
       }
@@ -297,10 +297,9 @@ void WindowsShellTray::RestoreAndFocusWindow() {
   if (hwnd_ == nullptr || !IsWindow(hwnd_)) {
     return;
   }
+  ShowWindow(hwnd_, SW_SHOW);
   if (IsIconic(hwnd_)) {
     ShowWindow(hwnd_, SW_RESTORE);
-  } else {
-    ShowWindow(hwnd_, SW_SHOW);
   }
   SetForegroundWindow(hwnd_);
 }

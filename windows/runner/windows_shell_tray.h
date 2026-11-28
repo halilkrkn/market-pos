@@ -54,6 +54,7 @@ class WindowsShellTray {
   bool tray_icon_added_ = false;
   bool allow_close_ = false;
   UINT taskbar_created_msg_ = 0;
+  UINT show_existing_window_msg_ = 0;
 
   std::wstring hub_status_text_ = L"Hub Durumu: Kontrol ediliyor";
   std::wstring sync_status_text_ = L"Senkronizasyon Durumu: Haz\u0131r";

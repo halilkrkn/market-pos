@@ -48,7 +48,7 @@ class WindowsDesktopSettingsCard extends ConsumerWidget {
         DiagnosticsKeyValueRow(
           label: 'Sistem Tepsisi Davranışı',
           value: trayState.isTrayActive
-              ? 'X / Küçült tepsiye gizler · Çift tık açar'
+              ? 'X tepsiye gizler · Küçült görev çubuğuna iner · Çift tık açar'
               : 'Tepsi simgesi etkin değil',
         ),
         const SizedBox(height: MmsSpacing.xs),

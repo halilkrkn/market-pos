@@ -95,6 +95,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('TEPSİ AKTİF'), findsOneWidget);
+      expect(
+        find.text('X tepsiye gizler · Küçült görev çubuğuna iner · Çift tık açar'),
+        findsOneWidget,
+      );
       final switchWidget = tester.widget<SwitchListTile>(
         find.byKey(const Key('windows_autostart_switch')),
       );
