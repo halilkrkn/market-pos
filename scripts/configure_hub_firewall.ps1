@@ -1,7 +1,7 @@
 ﻿param(
     [int]$TcpPort = 8945,
     [int]$UdpPort = 8946,
-    [string]$Profile = "Private",
+    [string]$Profile = "Private,Domain,Public",
     # Hub yalnizca yerel agdan erisilebilir. Farkli VLAN/alt ag topolojisinde ornek:
     # -RemoteAddress "192.168.10.0/24,192.168.20.0/24"
     [string]$RemoteAddress = "LocalSubnet",
@@ -45,6 +45,9 @@ if ($Remove) {
     exit 0
 }
 
+$profileArg = (@($Profile.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join ',')
+if ([string]::IsNullOrWhiteSpace($profileArg)) { throw "Profile bos olamaz (varsayilan: Private,Domain,Public)." }
+
 # Virgulle ayrilmis adres listesi -> dizi (New/Set-NetFirewallRule string[] bekler).
 $remoteList = @($RemoteAddress.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($remoteList.Count -eq 0) { throw "RemoteAddress bos olamaz (varsayilan: LocalSubnet)." }
@@ -75,7 +78,7 @@ function Ensure-InboundRule {
     }
 }
 
-Ensure-InboundRule -RuleName $tcpRuleName -Protocol "TCP" -Port $TcpPort -FirewallProfile $Profile
-Ensure-InboundRule -RuleName $udpRuleName -Protocol "UDP" -Port $UdpPort -FirewallProfile $Profile
+Ensure-InboundRule -RuleName $tcpRuleName -Protocol "TCP" -Port $TcpPort -FirewallProfile $profileArg
+Ensure-InboundRule -RuleName $udpRuleName -Protocol "UDP" -Port $UdpPort -FirewallProfile $profileArg
 
 Write-Host "Güvenlik duvarı kuralları başarıyla uygulandı." -ForegroundColor Cyan

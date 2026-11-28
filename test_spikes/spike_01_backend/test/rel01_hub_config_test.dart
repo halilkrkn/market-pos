@@ -289,11 +289,18 @@ void main() {
       final firewall = File(p.join(root, '..', '..', 'scripts', 'configure_hub_firewall.ps1')).readAsStringSync();
       expect(firewall, contains('[int]\$TcpPort = ${cfg.port}'));
       expect(firewall, contains('[int]\$UdpPort = ${cfg.discoveryPort}'));
-      // Varsayılan profil Private ve yalnızca yerel alt ağ (Public/Internet erişimi yok).
-      expect(firewall, contains('[string]\$Profile = "Private"'));
+      // Varsayılan profil Private,Domain,Public ve yalnızca yerel alt ağ (Public'te bile dış internet erişimi yok).
+      expect(firewall, contains('[string]\$Profile = "Private,Domain,Public"'));
       expect(firewall, contains('[string]\$RemoteAddress = "LocalSubnet"'));
       expect(RegExp(r'-RemoteAddress \$remoteList').allMatches(firewall).length, 2,
           reason: 'hem yeni kural hem güncellenen kural uzak adresi sınırlamalı');
+
+      final enginePs1 = File(p.join(root, '..', '..', 'installer', 'windows', 'scripts', 'mms_installer_engine.ps1')).readAsStringSync();
+      expect(
+        enginePs1,
+        contains('-Profile "Private,Domain,Public" -RemoteAddress "LocalSubnet"'),
+        reason: 'Kurulum motoru Public/Private fark etmeksizin LocalSubnet kisitli kural acmali',
+      );
     });
 
     test('PowerShell betikleri Windows PowerShell 5.1 ile doğru okunur (yalnızca ASCII veya UTF-8 BOM)', () {

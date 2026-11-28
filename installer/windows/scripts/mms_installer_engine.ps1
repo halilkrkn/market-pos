@@ -4990,7 +4990,7 @@ try {
             }
         }
         if (-not [string]::IsNullOrWhiteSpace($FirewallScriptPath) -and (Test-Path $FirewallScriptPath)) {
-            & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $FirewallScriptPath -TcpPort $Port -UdpPort $DiscoveryPort -ConfigPath $configFile | Out-Null
+            & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $FirewallScriptPath -TcpPort $Port -UdpPort $DiscoveryPort -Profile "Private,Domain,Public" -RemoteAddress "LocalSubnet" -ConfigPath $configFile | Out-Null
             if ($LASTEXITCODE -ne 0) {
                 throw "[ERR_FIREWALL_FAILED] configure_hub_firewall.ps1 basarisiz oldu ($LASTEXITCODE)."
             }
