@@ -28,6 +28,12 @@ class HubBackupOAuthCredentials {
   /// yükleyici önbellek olarak kullanır; aksi halde (ör. eski kök klasör kimliği)
   /// `MARKET MMS Yedekleri/Hub` yeniden çözülür. Gizli bilgi değildir.
   final String? folderLayout;
+
+  /// Sprint 4: Bağlantı anında kullanılan OAuth istemci kimliği ve varsa gizlisi.
+  /// Hub yeniden başlasa bile 00:00 zamanlanmış yedeğinde DPAPI kasasından okunur.
+  final String? clientId;
+  final String? clientSecret;
+
   final DateTime connectedAtUtc;
   final bool needsReauth;
   final String? lastErrorCode;
@@ -42,6 +48,8 @@ class HubBackupOAuthCredentials {
     required this.scope,
     this.folderId,
     this.folderLayout,
+    this.clientId,
+    this.clientSecret,
     required this.connectedAtUtc,
     this.needsReauth = false,
     this.lastErrorCode,
@@ -55,6 +63,8 @@ class HubBackupOAuthCredentials {
     String? scope,
     String? folderId,
     String? folderLayout,
+    String? clientId,
+    String? clientSecret,
     DateTime? connectedAtUtc,
     bool? needsReauth,
     String? lastErrorCode,
@@ -68,6 +78,8 @@ class HubBackupOAuthCredentials {
         scope: scope ?? this.scope,
         folderId: folderId ?? this.folderId,
         folderLayout: folderLayout ?? this.folderLayout,
+        clientId: clientId ?? this.clientId,
+        clientSecret: clientSecret ?? this.clientSecret,
         connectedAtUtc: connectedAtUtc ?? this.connectedAtUtc,
         needsReauth: needsReauth ?? this.needsReauth,
         lastErrorCode: clearLastError ? null : (lastErrorCode ?? this.lastErrorCode),
@@ -82,6 +94,9 @@ class HubBackupOAuthCredentials {
         'scope': scope,
         'folder_id': folderId,
         'folder_layout': folderLayout,
+        if (clientId != null && clientId!.isNotEmpty) 'client_id': clientId,
+        if (clientSecret != null && clientSecret!.isNotEmpty)
+          'client_secret': clientSecret,
         'connected_at_utc': connectedAtUtc.toUtc().toIso8601String(),
         'needs_reauth': needsReauth,
         'last_error_code': lastErrorCode,
@@ -96,6 +111,8 @@ class HubBackupOAuthCredentials {
         'Kayıtlı Hub OAuth verisinde refresh_token eksik.',
       );
     }
+    final rawClientId = (json['client_id'] as String?)?.trim();
+    final rawClientSecret = (json['client_secret'] as String?)?.trim();
     return HubBackupOAuthCredentials(
       accessToken: access,
       refreshToken: refresh,
@@ -104,6 +121,9 @@ class HubBackupOAuthCredentials {
       scope: (json['scope'] as String?) ?? '',
       folderId: json['folder_id'] as String?,
       folderLayout: json['folder_layout'] as String?,
+      clientId: (rawClientId != null && rawClientId.isNotEmpty) ? rawClientId : null,
+      clientSecret:
+          (rawClientSecret != null && rawClientSecret.isNotEmpty) ? rawClientSecret : null,
       connectedAtUtc: DateTime.parse(json['connected_at_utc'] as String).toUtc(),
       needsReauth: (json['needs_reauth'] as bool?) ?? false,
       lastErrorCode: json['last_error_code'] as String?,

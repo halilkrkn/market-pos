@@ -467,8 +467,13 @@ extension _BackupRoutes on SpikeServer {
       final authCode = (body['auth_code'] as String?) ?? (body['code'] as String?) ?? '';
       final codeVerifier = (body['code_verifier'] as String?) ?? '';
       final redirectUri = (body['redirect_uri'] as String?) ?? '';
-      final clientId = (body['client_id'] as String?) ?? '';
-      final clientSecret = body['client_secret'] as String?;
+      final rawClientId = (body['client_id'] as String?)?.trim() ?? '';
+      final clientId =
+          rawClientId.isNotEmpty ? rawClientId : backupOAuthClientId;
+      final rawClientSecret = (body['client_secret'] as String?)?.trim();
+      final clientSecret = (rawClientSecret != null && rawClientSecret.isNotEmpty)
+          ? rawClientSecret
+          : backupOAuthClientSecret;
       final accountEmail = body['account_email'] as String?;
       final folderId = body['folder_id'] as String?;
 

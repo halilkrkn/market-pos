@@ -152,6 +152,8 @@ class HubBackupOAuthService {
 
     final expiresInSec = (body['expires_in'] as num?)?.toInt() ?? 3600;
     final nowUtc = clock().toUtc();
+    final trimmedClientId = clientId.trim();
+    final trimmedSecret = clientSecret?.trim();
     final credentials = HubBackupOAuthCredentials(
       accessToken: accessToken,
       refreshToken: refreshToken,
@@ -161,6 +163,10 @@ class HubBackupOAuthService {
           : (body['email'] as String?),
       scope: grantedScope,
       folderId: folderId,
+      clientId: trimmedClientId,
+      clientSecret: (trimmedSecret != null && trimmedSecret.isNotEmpty)
+          ? trimmedSecret
+          : null,
       connectedAtUtc: nowUtc,
       needsReauth: false,
       lastErrorCode: null,
@@ -170,8 +176,12 @@ class HubBackupOAuthService {
   }
 
   /// Geçerli kısa ömürlü access_token döner; süresi 120 sn içine girdiyse yeniler.
+  ///
+  /// Sprint 4: Bağlantı anında DPAPI kasasına kaydedilen `client_id` / `client_secret`
+  /// değerlerini öncelikli kullanır; böylece Hub servisi yeniden başlasa ve env boş
+  /// olsa bile gece 00:00 zamanlanmış yedeğinde token yenileme kesintisiz çalışır.
   Future<String> getValidAccessToken({
-    required String clientId,
+    String clientId = '',
     String? clientSecret,
     bool forceRefresh = false,
   }) async {
@@ -195,10 +205,27 @@ class HubBackupOAuthService {
       return existing.accessToken;
     }
 
+    final storedClientId = existing.clientId?.trim() ?? '';
+    final storedClientSecret = existing.clientSecret?.trim() ?? '';
+    final fallbackClientId = clientId.trim();
+    final fallbackClientSecret = clientSecret?.trim() ?? '';
+    final effectiveClientId =
+        storedClientId.isNotEmpty ? storedClientId : fallbackClientId;
+    final effectiveClientSecret = storedClientSecret.isNotEmpty
+        ? storedClientSecret
+        : (fallbackClientSecret.isNotEmpty ? fallbackClientSecret : null);
+
+    if (effectiveClientId.isEmpty) {
+      throw const HubBackupOAuthException(
+        'FAILED_AUTH',
+        'Google Drive OAuth istemci kimliği (client_id) eksik; lütfen Google Drive hesabını yeniden bağlayın.',
+      );
+    }
+
     final future = _performTokenRefresh(
       existing: existing,
-      clientId: clientId,
-      clientSecret: clientSecret,
+      clientId: effectiveClientId,
+      clientSecret: effectiveClientSecret,
     );
     _refreshInFlight = future;
     try {

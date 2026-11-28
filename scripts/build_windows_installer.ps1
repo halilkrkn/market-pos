@@ -84,7 +84,17 @@ try {
         # 3. Flutter Windows derlemesi
         if (-not $SkipFlutterBuild) {
             $modeFlag = if ($Configuration -eq "Debug") { "--debug" } else { "--release" }
-            & flutter build windows $modeFlag
+            $flutterArgs = @("build", "windows", $modeFlag)
+            $hasGdriveId = -not [string]::IsNullOrWhiteSpace($env:MMS_GDRIVE_CLIENT_ID)
+            $hasGdriveSecret = -not [string]::IsNullOrWhiteSpace($env:MMS_GDRIVE_CLIENT_SECRET)
+            if ($hasGdriveId) {
+                $flutterArgs += "--dart-define=MMS_GDRIVE_CLIENT_ID=$($env:MMS_GDRIVE_CLIENT_ID.Trim())"
+                if ($hasGdriveSecret) {
+                    $flutterArgs += "--dart-define=MMS_GDRIVE_CLIENT_SECRET=$($env:MMS_GDRIVE_CLIENT_SECRET.Trim())"
+                }
+                Write-Host ("[INFO] Google Drive OAuth build defines enabled (client_secret={0})." -f ($(if ($hasGdriveSecret) { "configured" } else { "absent" }))) -ForegroundColor Cyan
+            }
+            & flutter @flutterArgs
             if ($LASTEXITCODE -ne 0) {
                 throw "Flutter Windows derlemesi basarisiz oldu ($LASTEXITCODE)."
             }

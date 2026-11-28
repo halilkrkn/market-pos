@@ -207,5 +207,177 @@ void main() {
 
       await db.close();
     });
+
+    test(
+        'Sprint 4: client_id & client_secret DPAPI kasasında saklanır, Hub yeniden başlasa bile 00:00 yenilemede kullanılır ve build_windows_installer.ps1 Pure ASCII + sızıntısız kalır',
+        () async {
+      final dbFile = File(p.join(tempDir.path, 'market_master_s4.db'));
+      final db = SpikeDatabase(dbFile);
+      final wq = WriteQueue();
+      final pepper = PepperManager(
+        File(p.join(tempDir.path, 'security', 'pepper_s4.dpapi')),
+      )..initialize(overrideForTesting: 'pepper_s4_test_secret_32bytes_min');
+
+      await db.into(db.devices).insert(
+            DevicesCompanion.insert(
+              deviceId: 'POS-OWNER-S4-01',
+              name: 'Owner Kasa S4',
+              tokenHash: TokenManager.hashToken(
+                rawToken: 'owner_token_s4',
+                salt: 'salt_s4_1',
+                pepper: pepper.pepper,
+              ),
+              salt: 'salt_s4_1',
+              role: const Value('OWNER'),
+            ),
+          );
+
+      final capturedRefreshForms = <Map<String, String>>[];
+      var currentTime = DateTime.utc(2026, 11, 28, 15, 0);
+      final mockHttp = MockClient((req) async {
+        final body = req.bodyFields;
+        if (req.url.toString().contains('/token')) {
+          if (body['grant_type'] == 'authorization_code') {
+            return http.Response(
+              jsonEncode({
+                'access_token': 'acc_s4_initial',
+                'refresh_token': 'ref_s4_persistent',
+                'expires_in': 3600,
+                'scope': 'https://www.googleapis.com/auth/drive.file',
+              }),
+              200,
+            );
+          }
+          if (body['grant_type'] == 'refresh_token') {
+            capturedRefreshForms.add(Map<String, String>.from(body));
+            return http.Response(
+              jsonEncode({
+                'access_token': 'acc_s4_midnight_refreshed',
+                'expires_in': 3600,
+              }),
+              200,
+            );
+          }
+        }
+        return http.Response('Unexpected', 400);
+      });
+
+      final dpapiFile = File(
+        p.join(tempDir.path, 'security', HubBackupOAuthStore.defaultFileName),
+      );
+      final initialStore = HubBackupOAuthStore(dpapiFile);
+      final initialService = HubBackupOAuthService(
+        store: initialStore,
+        httpClient: mockHttp,
+        clock: () => currentTime,
+      );
+
+      // Hub process'inde env boş (client_id / secret yalnızca istemci handoff ile gelir)
+      final server = SpikeServer(
+        db: db,
+        writeQueue: wq,
+        dbFile: dbFile,
+        backupDirectory: p.join(tempDir.path, 'backups_s4'),
+        pepperManager: pepper,
+        adminSecret: 'admin_secret_s4_test',
+        backupOAuthClientId: '',
+        backupOAuthClientSecret: null,
+        hubBackupOAuthService: initialService,
+      );
+
+      const testClientId = 'synthetic-oauth-client-id-value';
+      const testClientSecret = 'synthetic-oauth-client-secret-value';
+
+      final connectResp = await server.handler(Request(
+        'POST',
+        Uri.parse('https://127.0.0.1:8945/api/v1/backup/oauth/connect'),
+        headers: {
+          'authorization': 'Bearer owner_token_s4',
+          'content-type': 'application/json',
+          'x-mms-timestamp': DateTime.now().toUtc().toIso8601String(),
+          'x-mms-nonce': 'nonce_s4_connect_001',
+        },
+        body: jsonEncode({
+          'auth_code': 'pkce_code_s4',
+          'code_verifier': 'pkce_verifier_s4_long_enough_value',
+          'redirect_uri': 'http://127.0.0.1:43211/',
+          'client_id': testClientId,
+          'client_secret': testClientSecret,
+          'account_email': 's4-owner@example.com',
+        }),
+      ));
+      expect(connectResp.statusCode, equals(200));
+      final connectJson = await connectResp.readAsString();
+      expect(connectJson.contains(testClientId), isFalse);
+      expect(connectJson.contains(testClientSecret), isFalse);
+      expect(connectJson.contains('acc_s4_initial'), isFalse);
+      expect(connectJson.contains('ref_s4_persistent'), isFalse);
+
+      final statusResp = await server.handler(Request(
+        'GET',
+        Uri.parse('https://127.0.0.1:8945/api/v1/backup/oauth/status'),
+        headers: {'authorization': 'Bearer owner_token_s4'},
+      ));
+      expect(statusResp.statusCode, equals(200));
+      final statusBody = await statusResp.readAsString();
+      expect(statusBody.contains(testClientId), isFalse);
+      expect(statusBody.contains(testClientSecret), isFalse);
+
+      // Disk üzerindeki DPAPI dosyası ham düz metin client_secret veya token sızdırmaz
+      if (Platform.isWindows) {
+        final rawStoreBytes = utf8.decode(dpapiFile.readAsBytesSync(), allowMalformed: true);
+        expect(rawStoreBytes.contains(testClientSecret), isFalse);
+        expect(rawStoreBytes.contains('ref_s4_persistent'), isFalse);
+      }
+
+      // Simüle edilen Hub yeniden başlatması (env boş, yeni store & service) ve gece 00:00
+      currentTime = DateTime.utc(2026, 11, 29, 0, 0);
+      final restartedStore = HubBackupOAuthStore(dpapiFile);
+      final restartedService = HubBackupOAuthService(
+        store: restartedStore,
+        httpClient: mockHttp,
+        clock: () => currentTime,
+      );
+
+      final tokenAtMidnight = await restartedService.getValidAccessToken();
+      expect(tokenAtMidnight, equals('acc_s4_midnight_refreshed'));
+      expect(capturedRefreshForms, hasLength(1));
+      expect(capturedRefreshForms.first['client_id'], equals(testClientId));
+      expect(capturedRefreshForms.first['client_secret'], equals(testClientSecret));
+      expect(capturedRefreshForms.first['refresh_token'], equals('ref_s4_persistent'));
+
+      // Yenileme sonrası DPAPI kasasında client_id / client_secret korunur
+      final reloadedAfterRefresh = await restartedStore.load();
+      expect(reloadedAfterRefresh?.clientId, equals(testClientId));
+      expect(reloadedAfterRefresh?.clientSecret, equals(testClientSecret));
+
+      // Eski (client_id'siz) DPAPI kaydı okunur; clientId verilmezse fail-closed FAILED_AUTH fırlatır
+      final legacyCreds = HubBackupOAuthCredentials.fromJson({
+        'version': 1,
+        'access_token': '',
+        'refresh_token': 'ref_legacy_only',
+        'expires_at_utc': DateTime.utc(2026, 11, 28, 0, 0).toIso8601String(),
+        'scope': 'https://www.googleapis.com/auth/drive.file',
+        'connected_at_utc': DateTime.utc(2026, 11, 20, 0, 0).toIso8601String(),
+      });
+      await restartedStore.save(legacyCreds);
+      await expectLater(
+        () => restartedService.getValidAccessToken(),
+        throwsA(isA<HubBackupOAuthException>().having((e) => e.code, 'code', 'FAILED_AUTH')),
+      );
+
+      await db.close();
+
+      // scripts/build_windows_installer.ps1 Pure ASCII + OAuth dart-define sızıntı kontrolü
+      final repoRoot = Directory(p.normalize(p.join(Directory.current.path, '..', '..'))).absolute.path;
+      final buildWinPs1 = File(p.join(repoRoot, 'scripts', 'build_windows_installer.ps1'));
+      final psBytes = buildWinPs1.readAsBytesSync();
+      expect(psBytes.where((b) => b > 0x7F), isEmpty);
+      final psText = buildWinPs1.readAsStringSync();
+      expect(psText, contains('--dart-define=MMS_GDRIVE_CLIENT_ID='));
+      expect(psText, contains('--dart-define=MMS_GDRIVE_CLIENT_SECRET='));
+      expect(psText, isNot(contains('Write-Host \$env:MMS_GDRIVE_CLIENT_ID')));
+      expect(psText, isNot(contains('Write-Host \$env:MMS_GDRIVE_CLIENT_SECRET')));
+    });
   });
 }
