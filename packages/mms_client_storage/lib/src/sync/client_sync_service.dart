@@ -208,6 +208,20 @@ class ClientSyncService {
           payload: op.payload,
           timeout: requestTimeout,
         );
+      } else if (op.operationType == 'STOCK_ADJUST') {
+        if (transport is StockAdjustmentSyncTransport) {
+          resp = await (transport as StockAdjustmentSyncTransport)
+              .postStockAdjustment(
+            hubUrl: hubUrl,
+            token: currentToken,
+            payload: op.payload,
+            timeout: requestTimeout,
+          );
+        } else {
+          resp = SyncResponse.networkError(
+            'STOCK_ADJUST mevcut taşıyıcı tarafından desteklenmiyor.',
+          );
+        }
       } else {
         resp = await transport.postSale(
           hubUrl: hubUrl,

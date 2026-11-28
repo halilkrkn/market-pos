@@ -678,6 +678,36 @@ class _ProductEditDialogState extends ConsumerState<ProductEditDialog> {
               ],
               if (isEditing) ...[
                 const SizedBox(height: MmsSpacing.md),
+                Container(
+                  key: const Key('product_edit_stock_readonly_info'),
+                  padding: const EdgeInsets.all(MmsSpacing.sm),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(MmsRadius.sm),
+                    border: Border.all(color: colors.border),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.inventory_2_outlined,
+                        size: 18,
+                        color: colors.textSecondary,
+                      ),
+                      const SizedBox(width: MmsSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          'Mevcut Stok: ${Money.formatMilliWithUnit(widget.product!.stock, widget.product!.stockUnit)} · Stok değişikliği Stok ekranından yapılır.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: MmsSpacing.md),
                 TextFormField(
                   controller: _priceChangeReasonController,
                   decoration: const InputDecoration(

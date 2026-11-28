@@ -4085,5 +4085,77 @@ Write-Output 'H1_POST_ROLLBACK_ACL_OK'
       expect(readScm(scUninstErr.data)['status'], equals('Stopped'));
       expect(File(p.join(scUninstErr.data.path, 'data', 'market_master.db')).readAsStringSync(), equals('DB_UNINST_ERR'));
     });
+
+    test('Adım 1 — mms_installer_engine.ps1 Pure ASCII kalır ve sandbox Install/Commit Masaüstü Market MMS.lnk kısayolunu oluşturur/günceller', () async {
+      final bytes = File(engineScript).readAsBytesSync();
+      final nonAscii = bytes.where((b) => b > 0x7F).toList();
+      expect(
+        nonAscii,
+        isEmpty,
+        reason: 'mms_installer_engine.ps1 Pure ASCII kalmalıdır (PowerShell 5.1 parse uyumluluğu).',
+      );
+
+      final stage10 = createSyntheticStaging('shortcut10');
+      File(p.join(stage10.path, 'hub_scripts', 'setup_service_acls.ps1'))
+          .writeAsStringSync('# synthetic acl script\n');
+      File(p.join(stage10.path, 'hub_scripts', 'configure_hub_firewall.ps1'))
+          .writeAsStringSync('# synthetic firewall script\n');
+      final instDir = Directory(p.join(tempRoot.path, 'inst_shortcut'))..createSync(recursive: true);
+      final dataDir = Directory(p.join(tempRoot.path, 'data_shortcut'))..createSync(recursive: true);
+      seedSyntheticCerts(dataDir);
+      final installRes = await runEngine(
+        action: 'Install',
+        installDir: instDir,
+        programDataRoot: dataDir,
+        stagingDir: stage10,
+        appVersion: '1.0.0',
+        msiManaged: true,
+      );
+      expect(installRes.exitCode, equals(0), reason: '${installRes.stdout}\n${installRes.stderr}');
+
+      final sandboxDesktop = Directory(p.join(dataDir.path, 'sandbox_desktop'));
+      final lnkFile = File(p.join(sandboxDesktop.path, 'Market MMS.lnk'));
+      expect(lnkFile.existsSync(), isTrue);
+
+      final verifyPs = '''
+\$sh = New-Object -ComObject WScript.Shell
+\$sc = \$sh.CreateShortcut('${lnkFile.path.replaceAll("'", "''")}')
+Write-Output ("TARGET=" + \$sc.TargetPath)
+Write-Output ("WORKDIR=" + \$sc.WorkingDirectory)
+''';
+      final scCheck1 = await Process.run('powershell.exe', [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-Command',
+        verifyPs,
+      ]);
+      expect(scCheck1.exitCode, equals(0), reason: scCheck1.stderr.toString());
+      expect(scCheck1.stdout.toString(), contains('TARGET=${p.join(instDir.path, 'client', 'market_pos.exe')}'));
+      expect(scCheck1.stdout.toString(), contains('WORKDIR=${p.join(instDir.path, 'client')}'));
+
+      // Commit akışı idempotent olarak mevcut .lnk dosyasını da yeniler/korur
+      lnkFile.deleteSync();
+      expect(lnkFile.existsSync(), isFalse);
+      final commitRes = await runEngine(
+        action: 'Commit',
+        installDir: instDir,
+        programDataRoot: dataDir,
+        stagingDir: stage10,
+        appVersion: '1.0.0',
+        msiManaged: true,
+      );
+      expect(commitRes.exitCode, equals(0), reason: '${commitRes.stdout}\n${commitRes.stderr}');
+      expect(lnkFile.existsSync(), isTrue);
+      final scCheck2 = await Process.run('powershell.exe', [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-Command',
+        verifyPs,
+      ]);
+      expect(scCheck2.exitCode, equals(0));
+      expect(scCheck2.stdout.toString(), contains('TARGET=${p.join(instDir.path, 'client', 'market_pos.exe')}'));
+    });
   });
 }

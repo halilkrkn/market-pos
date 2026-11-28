@@ -759,7 +759,9 @@ class EncryptedSyncEnvelopeCodec {
     }
 
     final computedPayloadHash = sha256.convert(utf8.encode(payloadJson)).toString();
-    if (meta.operationType == 'PRODUCT_UPSERT' || meta.operationType == 'STOCK_RECEIPT') {
+    if (meta.operationType == 'PRODUCT_UPSERT' ||
+        meta.operationType == 'STOCK_RECEIPT' ||
+        meta.operationType == 'STOCK_ADJUST') {
       if (!BackupCryptoService.constantTimeEquals(
         utf8.encode(computedPayloadHash),
         utf8.encode(meta.payloadHash),
@@ -1610,6 +1612,45 @@ class MmsDriveLiveSyncEngine {
                   movementType: const Value('GIRIS'),
                   referenceId: Value(receiptId),
                   purchasePrice: Value(payload['unit_purchase_price'] as int?),
+                  note: Value(payload['note'] as String?),
+                  createdAt: Value(meta.createdAtUtc),
+                ),
+              );
+          return null;
+
+        case 'STOCK_ADJUST':
+          final adjId = payload['adjustment_id'] as String;
+          final adjProductId = payload['product_id'] as String;
+          final deltaMilli = payload['delta'] as int;
+          final existingAdj = await (db.select(db.localStockMovements)
+                ..where((m) => m.id.equals(adjId)))
+              .getSingleOrNull();
+          if (existingAdj != null) return null;
+
+          final adjProd = await (db.select(db.localProducts)
+                ..where((p) => p.id.equals(adjProductId)))
+              .getSingleOrNull();
+          if (adjProd == null) return null;
+
+          await db.customUpdate(
+            'UPDATE local_products SET stock = stock + ?, updated_at = ? WHERE id = ?;',
+            variables: [
+              Variable.withInt(deltaMilli),
+              Variable.withDateTime(meta.createdAtUtc),
+              Variable.withString(adjProductId),
+            ],
+            updates: {db.localProducts},
+          );
+          await db.into(db.localStockMovements).insert(
+                LocalStockMovementsCompanion(
+                  id: Value(adjId),
+                  productId: Value(adjProductId),
+                  quantity: Value(deltaMilli),
+                  unit: Value(payload['unit'] as String? ?? adjProd.stockUnit),
+                  movementType: Value(
+                    (payload['movement_type'] as String?) ?? 'DUZELTME',
+                  ),
+                  referenceId: Value(adjId),
                   note: Value(payload['note'] as String?),
                   createdAt: Value(meta.createdAtUtc),
                 ),

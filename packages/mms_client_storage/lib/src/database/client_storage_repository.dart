@@ -10,8 +10,10 @@ import '../models/price_changed_exception.dart';
 import '../models/product_catalog_sync_status.dart';
 import '../models/refund_item_input.dart';
 import '../models/sale_detail_models.dart';
+import '../models/sales_report_query_data.dart';
 import '../models/dashboard_summary.dart';
 import '../models/sale_transaction_result.dart';
+import '../models/stock_adjustment_result.dart';
 import '../models/stock_receipt_result.dart';
 import '../models/downloaded_sale_payload.dart';
 import '../models/hub_connection_config.dart';
@@ -1895,6 +1897,101 @@ class ClientStorageRepository {
     return totals;
   }
 
+  /// Seçili tarih aralığındaki satışları, satır kalemlerini, iadeleri ve
+  /// ürün KDV oranlarını toplu raporlama için tek seferde okur.
+  Future<SalesReportQueryData> getSalesReportData({
+    DateTime? startDate,
+    DateTime? endDate,
+  }) async {
+    await reconcileSaleStatuses();
+
+    final query = db.select(db.localSales);
+    if (startDate != null) {
+      query.where((s) => s.createdAt.isBiggerOrEqualValue(startDate));
+    }
+    if (endDate != null) {
+      query.where((s) => s.createdAt.isSmallerOrEqualValue(endDate));
+    }
+    query.orderBy([(s) => OrderingTerm.desc(s.createdAt)]);
+    final sales = await query.get();
+    if (sales.isEmpty) {
+      return const SalesReportQueryData(
+        sales: [],
+        itemsBySaleId: {},
+        refundsBySaleId: {},
+        refundItemsByRefundId: {},
+        productVatRates: {},
+      );
+    }
+
+    final saleIds = sales.map((s) => s.id).toList();
+    final itemsBySaleId = <String, List<LocalSaleItem>>{};
+    final refundsBySaleId = <String, List<LocalRefund>>{};
+    final productIds = <String>{};
+    final refundIds = <String>[];
+
+    const chunkSize = 400;
+    for (var i = 0; i < saleIds.length; i += chunkSize) {
+      final chunk = saleIds.sublist(
+        i,
+        i + chunkSize > saleIds.length ? saleIds.length : i + chunkSize,
+      );
+      final items = await (db.select(db.localSaleItems)
+            ..where((row) => row.saleId.isIn(chunk)))
+          .get();
+      for (final item in items) {
+        itemsBySaleId.putIfAbsent(item.saleId, () => []).add(item);
+        productIds.add(item.productId);
+      }
+
+      final refunds = await (db.select(db.localRefunds)
+            ..where((row) => row.saleId.isIn(chunk)))
+          .get();
+      for (final r in refunds) {
+        refundsBySaleId.putIfAbsent(r.saleId, () => []).add(r);
+        refundIds.add(r.id);
+      }
+    }
+
+    final refundItemsByRefundId = <String, List<LocalRefundItem>>{};
+    for (var i = 0; i < refundIds.length; i += chunkSize) {
+      final chunk = refundIds.sublist(
+        i,
+        i + chunkSize > refundIds.length ? refundIds.length : i + chunkSize,
+      );
+      final refItems = await (db.select(db.localRefundItems)
+            ..where((row) => row.refundId.isIn(chunk)))
+          .get();
+      for (final ri in refItems) {
+        refundItemsByRefundId.putIfAbsent(ri.refundId, () => []).add(ri);
+        productIds.add(ri.productId);
+      }
+    }
+
+    final productVatRates = <String, int>{};
+    final prodIdList = productIds.toList();
+    for (var i = 0; i < prodIdList.length; i += chunkSize) {
+      final chunk = prodIdList.sublist(
+        i,
+        i + chunkSize > prodIdList.length ? prodIdList.length : i + chunkSize,
+      );
+      final prods = await (db.select(db.localProducts)
+            ..where((p) => p.id.isIn(chunk)))
+          .get();
+      for (final p in prods) {
+        productVatRates[p.id] = p.vatRate;
+      }
+    }
+
+    return SalesReportQueryData(
+      sales: sales,
+      itemsBySaleId: itemsBySaleId,
+      refundsBySaleId: refundsBySaleId,
+      refundItemsByRefundId: refundItemsByRefundId,
+      productVatRates: productVatRates,
+    );
+  }
+
   // =========================================================================
   // FAZ 1.3.3: TAM SATIŞ İPTALİ (BR-POS-08)
   // =========================================================================
@@ -3509,6 +3606,166 @@ class ClientStorageRepository {
     });
   }
 
+  /// Mevcut ürüne hızlı stok düzeltme / fire kaydı (`FIRE_KAYIP` veya `DUZELTME`).
+  ///
+  /// 1. `local_products.stock` değerine atomik delta uygulanır (eksi stok `allow`).
+  /// 2. `adjustmentId` kimlikli `LocalStockMovements` kaydı eklenir.
+  /// 3. `STOCK_ADJUST` Outbox kaydı FIFO `client_seq` ile kuyruğa yazılır.
+  Future<StockAdjustmentResult> adjustStock({
+    required String adjustmentId,
+    required String productId,
+    required int deltaMilli,
+    required String movementType,
+    required String note,
+    required String deviceId,
+    DateTime? occurredAt,
+  }) async {
+    final cleanId = adjustmentId.trim();
+    if (cleanId.isEmpty) {
+      throw ArgumentError('Düzeltme kimliği (adjustmentId) boş olamaz.');
+    }
+    if (deviceId.trim().isEmpty) {
+      throw ArgumentError('Cihaz kimliği boş olamaz.');
+    }
+    final cleanType = movementType.trim().toUpperCase();
+    if (cleanType != 'FIRE_KAYIP' && cleanType != 'DUZELTME') {
+      throw ArgumentError(
+        'Geçersiz hareket türü ($movementType). Yalnızca FIRE_KAYIP veya DUZELTME desteklenir.',
+      );
+    }
+    if (deltaMilli == 0 || deltaMilli.abs() > CartItemInput.maxQuantity) {
+      throw ArgumentError(
+        'Stok düzeltme miktarı sıfırdan farklı ve sınırlar içinde olmalıdır: $deltaMilli',
+      );
+    }
+    if (cleanType == 'FIRE_KAYIP' && deltaMilli > 0) {
+      throw ArgumentError('Fire / kayıp hareketinde miktar negatif olmalıdır.');
+    }
+    final cleanNote = note.trim();
+    if (cleanNote.isEmpty) {
+      throw ArgumentError('Fire / sayım düzeltmesi için açıklama/sebep zorunludur.');
+    }
+    if (cleanNote.length > 200) {
+      throw ArgumentError('Açıklama en fazla 200 karakter olabilir.');
+    }
+
+    final timestamp = occurredAt ?? DateTime.now();
+    final operationId = 'op_stock_adj_$cleanId';
+
+    return db.transaction(() async {
+      final existing = await (db.select(db.localStockMovements)
+            ..where((m) => m.id.equals(cleanId)))
+          .getSingleOrNull();
+      if (existing != null) {
+        final same = existing.movementType == cleanType &&
+            existing.productId == productId &&
+            existing.quantity == deltaMilli;
+        if (!same) {
+          throw StateError(
+            'Düzeltme kimliği ($cleanId) farklı içerikle daha önce kullanılmış; işlem uygulanmadı.',
+          );
+        }
+        final current = await getProductById(productId);
+        return StockAdjustmentResult(
+          adjustmentId: cleanId,
+          productId: productId,
+          deltaMilli: deltaMilli,
+          newStockMilli: current?.stock ?? 0,
+          stockUnit: existing.unit,
+          movementType: cleanType,
+          isDuplicate: true,
+          operationId: operationId,
+        );
+      }
+
+      final product = await getProductById(productId);
+      if (product == null) {
+        throw StateError('Stok düzeltilecek ürün bulunamadı: $productId');
+      }
+      if (!product.isActive) {
+        throw StateError('Pasif üründe stok düzeltmesi yapılamaz: ${product.name}');
+      }
+      if (kCountableStockUnits.contains(product.stockUnit) &&
+          deltaMilli % quantityScale != 0) {
+        throw ArgumentError(
+          '"${product.stockUnit}" biriminde kesirli miktar girilemez: ${deltaMilli / quantityScale}',
+        );
+      }
+      if (deltaMilli > 0 && product.stock > _maxSafeInt - deltaMilli) {
+        throw ArgumentError('Stok artışı tamsayı sınırını aşıyor: ${product.name}');
+      }
+      if (deltaMilli < 0 && product.stock < -_maxSafeInt - deltaMilli) {
+        throw ArgumentError('Stok azalışı tamsayı sınırını aşıyor: ${product.name}');
+      }
+
+      await db.customUpdate(
+        'UPDATE local_products SET stock = stock + ?, updated_at = ? WHERE id = ?;',
+        variables: [
+          Variable.withInt(deltaMilli),
+          Variable.withDateTime(timestamp),
+          Variable.withString(productId),
+        ],
+        updates: {db.localProducts},
+      );
+
+      await db.into(db.localStockMovements).insert(
+            LocalStockMovementsCompanion(
+              id: Value(cleanId),
+              productId: Value(productId),
+              quantity: Value(deltaMilli),
+              unit: Value(product.stockUnit),
+              movementType: Value(cleanType),
+              referenceId: Value(cleanId),
+              note: Value(cleanNote),
+              createdAt: Value(timestamp),
+            ),
+          );
+
+      final nextSeq =
+          await _allocateNextClientSeq(deviceId, occurredAt: timestamp);
+      final payload = <String, dynamic>{
+        'operation_id': operationId,
+        'operation_type': 'STOCK_ADJUST',
+        'client_seq': nextSeq,
+        'adjustment_id': cleanId,
+        'product_id': productId,
+        'delta': deltaMilli,
+        'unit': product.stockUnit,
+        'movement_type': cleanType,
+        'note': cleanNote,
+        'occurred_at': timestamp.toUtc().toIso8601String(),
+      };
+      final payloadStr = jsonEncode(payload);
+      await db.into(db.outboxOperations).insert(
+            OutboxOperationsCompanion(
+              operationId: Value(operationId),
+              deviceId: Value(deviceId),
+              clientSeq: Value(nextSeq),
+              operationType: const Value('STOCK_ADJUST'),
+              payload: Value(payloadStr),
+              payloadHash:
+                  Value(sha256.convert(utf8.encode(payloadStr)).toString()),
+              occurredAt: Value(timestamp),
+              status: const Value('PENDING'),
+              attemptCount: const Value(0),
+              createdAt: Value(timestamp),
+            ),
+          );
+
+      final updated = (await getProductById(productId))!;
+      return StockAdjustmentResult(
+        adjustmentId: cleanId,
+        productId: productId,
+        deltaMilli: deltaMilli,
+        newStockMilli: updated.stock,
+        stockUnit: product.stockUnit,
+        movementType: cleanType,
+        isDuplicate: false,
+        operationId: operationId,
+      );
+    });
+  }
+
   /// Henüz Hub tarafından onaylanmamış (SYNCED olmayan) ve stok değiştiren Outbox
   /// işlemlerinin etkilediği ürün kimlikleri. Hub snapshot'ı bu ürünlerin yerel
   /// stoğunu ezmemelidir; aksi halde bekleyen satış/giriş geçici olarak geri alınmış görünür.
@@ -3525,7 +3782,8 @@ class ClientStorageRepository {
                 'SALE_CREATE',
                 'SALE_CANCEL',
                 'SALE_REFUND',
-                'STOCK_RECEIPT'
+                'STOCK_RECEIPT',
+                'STOCK_ADJUST'
               ])))
         .get();
 

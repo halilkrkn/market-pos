@@ -1,14 +1,19 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mms_client_storage/mms_client_storage.dart';
+import 'package:path/path.dart' as p;
 
 import '../../../../core/design_system/design_system.dart';
 import '../../../../core/platform/mms_ui_profile.dart';
 import '../../../../core/theme/design_tokens.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../../../core/utils/debouncer.dart';
+import '../../../diagnostics/application/system_status_notifier.dart';
 import '../../../pos/domain/money.dart';
 import '../../application/sales_history_state.dart';
+import '../../application/sales_report_calculator.dart';
 import '../../domain/models/sale_history_filter.dart';
 import '../../sales_providers.dart';
 import '../widgets/sale_detail_dialog.dart';
@@ -25,6 +30,9 @@ class SalesHistoryScreen extends ConsumerStatefulWidget {
 class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
   final TextEditingController _searchController = TextEditingController();
   final Debouncer _searchDebouncer = Debouncer();
+  String? _lastExportedCsvPath;
+  bool _isExportingCsv = false;
+  bool? _showSummaryReportOverride;
 
   @override
   void initState() {
@@ -163,12 +171,115 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
         .setFilter(currentFilter.copyWith(clearDates: true));
   }
 
+  void _applyQuickDatePreset(_QuickReportRange preset) {
+    final now = DateTime.now();
+    final todayStart = DateTime(now.year, now.month, now.day, 0, 0, 0);
+    final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59);
+    final currentFilter = ref.read(salesHistoryProvider).filter;
+
+    switch (preset) {
+      case _QuickReportRange.all:
+        _clearDateFilter();
+        return;
+      case _QuickReportRange.today:
+        ref.read(salesHistoryProvider.notifier).setFilter(
+              currentFilter.copyWith(startDate: todayStart, endDate: todayEnd),
+            );
+        return;
+      case _QuickReportRange.week:
+        final weekStart = todayStart.subtract(
+          Duration(days: now.weekday - 1),
+        );
+        ref.read(salesHistoryProvider.notifier).setFilter(
+              currentFilter.copyWith(startDate: weekStart, endDate: todayEnd),
+            );
+        return;
+      case _QuickReportRange.month:
+        final monthStart = DateTime(now.year, now.month, 1, 0, 0, 0);
+        ref.read(salesHistoryProvider.notifier).setFilter(
+              currentFilter.copyWith(startDate: monthStart, endDate: todayEnd),
+            );
+        return;
+    }
+  }
+
+  String _periodLabel(SaleHistoryFilter filter) {
+    if (filter.startDate != null && filter.endDate != null) {
+      return '${filter.startDate!.toFormattedShortDate()} - ${filter.endDate!.toFormattedShortDate()}';
+    }
+    return 'Tüm Zamanlar';
+  }
+
+  Future<void> _exportCsv(SalesReportSummary summary, SaleHistoryFilter filter) async {
+    if (_isExportingCsv) return;
+    setState(() => _isExportingCsv = true);
+    try {
+      final overrideDir = ref.read(salesReportExportDirectoryOverrideProvider);
+      Directory targetDir;
+      if (overrideDir != null && overrideDir.trim().isNotEmpty) {
+        targetDir = Directory(overrideDir.trim());
+      } else if (Platform.isWindows) {
+        final userProfile = Platform.environment['USERPROFILE'];
+        if (userProfile != null && userProfile.isNotEmpty) {
+          targetDir = Directory(
+            p.join(userProfile, 'Documents', 'MarketMMS_Reports'),
+          );
+        } else {
+          final dataDir = ref.read(localDatabaseServiceProvider).dataDirectoryPath;
+          targetDir = Directory(p.join(dataDir, 'reports'));
+        }
+      } else {
+        final dataDir = ref.read(localDatabaseServiceProvider).dataDirectoryPath;
+        targetDir = Directory(p.join(dataDir, 'reports'));
+      }
+      await targetDir.create(recursive: true);
+
+      final now = DateTime.now();
+      final stamp =
+          '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}';
+      final file = File(
+        p.join(targetDir.path, 'market_mms_satis_raporu_$stamp.csv'),
+      );
+      final csv = SalesReportCalculator.buildCsv(
+        summary: summary,
+        periodLabel: _periodLabel(filter),
+        generatedAt: now,
+      );
+      await file.writeAsBytes(
+        SalesReportCalculator.encodeCsvUtf8Bom(csv),
+        flush: true,
+      );
+
+      if (!mounted) return;
+      setState(() => _lastExportedCsvPath = file.path);
+      AppSnackbar.show(
+        context,
+        message: 'CSV raporu kaydedildi: ${file.path}',
+        tone: AppBadgeTone.success,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      AppSnackbar.show(
+        context,
+        message: 'CSV raporu kaydedilemedi: $e',
+        tone: AppBadgeTone.danger,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isExportingCsv = false);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(salesHistoryProvider);
     final colors = context.mmsColors;
     final uiProfile = ref.watch(mmsUiProfileProvider);
     final isCompact = context.windowClass == MmsWindowClass.compact;
+    final viewportHeight = MediaQuery.sizeOf(context).height;
+    final showSummaryPanel =
+        _showSummaryReportOverride ?? (!isCompact && viewportHeight >= 840);
     final touchButtonHeight = (isCompact || uiProfile.isMobile) ? 48.0 : 40.0;
 
     final activeFilterCount =
@@ -181,6 +292,18 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
       subtitle:
           'Tamamlanan satış kayıtları, iptal/iade işlemleri ve fiş inceleme',
       actions: [
+        if (!isCompact) ...[
+          AppButton(
+            key: const Key('toggle_sales_summary_report_button'),
+            label: showSummaryPanel ? 'Özeti Gizle' : 'KDV & CSV Raporu',
+            icon: Icons.analytics_outlined,
+            variant: AppButtonVariant.secondary,
+            minHeight: touchButtonHeight,
+            onPressed: () =>
+                setState(() => _showSummaryReportOverride = !showSummaryPanel),
+          ),
+          const SizedBox(width: MmsSpacing.xs),
+        ],
         AppIconButton(
           icon: Icons.refresh_rounded,
           tooltip: 'Yenile',
@@ -295,64 +418,97 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
                     ),
                   ),
                 ),
+              const SizedBox(height: MmsSpacing.sm),
+              _buildSummaryReportCard(context, state.filter),
             ],
           ),
         ),
       );
     }
 
+    final desktopListWidget = state.isLoading
+        ? const AppLoadingState(
+            message: 'Satış geçmişi yükleniyor...',
+          )
+        : state.sales.isEmpty
+        ? const AppEmptyState(
+            icon: Icons.inbox_outlined,
+            title: 'Kriterlere uygun satış kaydı bulunamadı.',
+            description:
+                'Arama terimini veya ödeme/tarih filtrelerini değiştirmeyi deneyin.',
+          )
+        : LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth >= 740) {
+                return _buildDesktopSalesTable(context, state);
+              }
+              return _buildMobileSalesCards(context, state);
+            },
+          );
+
+    final desktopScrollFallback = showSummaryPanel && viewportHeight < 840;
+
     return Scaffold(
       backgroundColor: colors.background,
-      body: Padding(
-        padding: const EdgeInsets.all(MmsSpacing.xl),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            header,
-            const SizedBox(height: MmsSpacing.md),
+      body: desktopScrollFallback
+          ? ListView(
+              padding: const EdgeInsets.all(MmsSpacing.xl),
+              children: [
+                header,
+                const SizedBox(height: MmsSpacing.md),
+                if (state.errorMessage != null) ...[
+                  AppErrorState(
+                    message: state.errorMessage!,
+                    inline: true,
+                    onRetry: () =>
+                        ref.read(salesHistoryProvider.notifier).loadSales(),
+                  ),
+                  const SizedBox(height: MmsSpacing.sm),
+                ],
+                _buildResponsiveKpiGrid(context, state),
+                const SizedBox(height: MmsSpacing.sm),
+                _buildSummaryReportCard(context, state.filter),
+                const SizedBox(height: MmsSpacing.sm),
+                filterBar,
+                const SizedBox(height: MmsSpacing.md),
+                SizedBox(height: 380, child: desktopListWidget),
+              ],
+            )
+          : Padding(
+              padding: const EdgeInsets.all(MmsSpacing.xl),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  header,
+                  const SizedBox(height: MmsSpacing.md),
 
-            if (state.errorMessage != null) ...[
-              AppErrorState(
-                message: state.errorMessage!,
-                inline: true,
-                onRetry: () =>
-                    ref.read(salesHistoryProvider.notifier).loadSales(),
-              ),
-              const SizedBox(height: MmsSpacing.sm),
-            ],
-
-            // 1. Duyarlı KPI Özet Kartları
-            _buildResponsiveKpiGrid(context, state),
-            const SizedBox(height: MmsSpacing.md),
-
-            // 2. Duyarlı Filtreleme Çubuğu
-            filterBar,
-            const SizedBox(height: MmsSpacing.md),
-
-            // 3. Fiş Listesi (Masaüstü Tablo / Tablet Kartlar)
-            Expanded(
-              child: state.isLoading
-                  ? const AppLoadingState(
-                      message: 'Satış geçmişi yükleniyor...',
-                    )
-                  : state.sales.isEmpty
-                  ? const AppEmptyState(
-                      icon: Icons.inbox_outlined,
-                      title: 'Kriterlere uygun satış kaydı bulunamadı.',
-                      description: 'Arama terimini veya ödeme/tarih filtrelerini değiştirmeyi deneyin.',
-                    )
-                  : LayoutBuilder(
-                      builder: (context, constraints) {
-                        if (constraints.maxWidth >= 740) {
-                          return _buildDesktopSalesTable(context, state);
-                        }
-                        return _buildMobileSalesCards(context, state);
-                      },
+                  if (state.errorMessage != null) ...[
+                    AppErrorState(
+                      message: state.errorMessage!,
+                      inline: true,
+                      onRetry: () =>
+                          ref.read(salesHistoryProvider.notifier).loadSales(),
                     ),
+                    const SizedBox(height: MmsSpacing.sm),
+                  ],
+
+                  // 1. Duyarlı KPI Özet Kartları ve (geniş/açık ekranda) KDV / CSV Özet Raporu
+                  _buildResponsiveKpiGrid(context, state),
+                  if (showSummaryPanel) ...[
+                    const SizedBox(height: MmsSpacing.sm),
+                    _buildSummaryReportCard(context, state.filter),
+                  ],
+                  const SizedBox(height: MmsSpacing.sm),
+
+                  // 2. Duyarlı Filtreleme Çubuğu
+                  filterBar,
+                  const SizedBox(height: MmsSpacing.md),
+
+                  // 3. Fiş Listesi (Masaüstü Tablo / Tablet Kartlar)
+                  Expanded(child: desktopListWidget),
+                ],
+              ),
             ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -711,4 +867,169 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
       builder: (_) => SaleDetailDialog(saleId: sale.id),
     );
   }
+
+  Widget _buildSummaryReportCard(
+    BuildContext context,
+    SaleHistoryFilter filter,
+  ) {
+    final colors = context.mmsColors;
+    final reportAsync = ref.watch(salesReportSummaryProvider);
+
+    return AppCard(
+      key: const Key('sales_summary_report_card'),
+      padding: const EdgeInsets.all(MmsSpacing.md),
+      child: reportAsync.when(
+        loading: () => const SizedBox(
+          height: 44,
+          child: Center(child: LinearProgressIndicator()),
+        ),
+        error: (err, _) => Text(
+          'Özet rapor hesaplanamadı: $err',
+          style: TextStyle(fontSize: 12.5, color: colors.dangerText),
+        ),
+        data: (summary) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: MmsSpacing.xs,
+                runSpacing: MmsSpacing.xs,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Wrap(
+                    spacing: MmsSpacing.xs,
+                    runSpacing: MmsSpacing.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        'Özet Rapor (${_periodLabel(filter)})',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                      _quickRangeChip(
+                        key: const Key('report_range_all'),
+                        label: 'Tümü',
+                        selected: filter.startDate == null,
+                        onTap: () =>
+                            _applyQuickDatePreset(_QuickReportRange.all),
+                      ),
+                      _quickRangeChip(
+                        key: const Key('report_range_today'),
+                        label: 'Bugün',
+                        selected: false,
+                        onTap: () =>
+                            _applyQuickDatePreset(_QuickReportRange.today),
+                      ),
+                      _quickRangeChip(
+                        key: const Key('report_range_week'),
+                        label: 'Bu Hafta',
+                        selected: false,
+                        onTap: () =>
+                            _applyQuickDatePreset(_QuickReportRange.week),
+                      ),
+                      _quickRangeChip(
+                        key: const Key('report_range_month'),
+                        label: 'Bu Ay',
+                        selected: false,
+                        onTap: () =>
+                            _applyQuickDatePreset(_QuickReportRange.month),
+                      ),
+                      _quickRangeChip(
+                        key: const Key('report_range_custom'),
+                        label: 'Özel Tarih',
+                        selected: filter.startDate != null,
+                        onTap: _pickDateRange,
+                      ),
+                    ],
+                  ),
+                  AppButton(
+                    key: const Key('export_sales_csv_button'),
+                    label: _isExportingCsv
+                        ? 'Kaydediliyor...'
+                        : 'CSV / Excel Olarak Kaydet',
+                    icon: Icons.download_rounded,
+                    variant: AppButtonVariant.emerald,
+                    minHeight: 40,
+                    onPressed: _isExportingCsv
+                        ? null
+                        : () => _exportCsv(summary, filter),
+                  ),
+                ],
+              ),
+              const SizedBox(height: MmsSpacing.xs),
+              Wrap(
+                spacing: MmsSpacing.sm,
+                runSpacing: MmsSpacing.xs,
+                children: [
+                  AppBadge(
+                    label:
+                        'Net Satış: ${Money.formatCents(summary.netSalesTotalCents)} (${summary.netTransactionCount} işlem)',
+                    tone: AppBadgeTone.lime,
+                    compact: true,
+                  ),
+                  AppBadge(
+                    label: 'Nakit: ${Money.formatCents(summary.cashNetTotalCents)}',
+                    tone: AppBadgeTone.success,
+                    compact: true,
+                  ),
+                  AppBadge(
+                    label: 'Kart: ${Money.formatCents(summary.cardNetTotalCents)}',
+                    tone: AppBadgeTone.info,
+                    compact: true,
+                  ),
+                  for (final row in summary.vatBreakdown)
+                    AppBadge(
+                      label:
+                          'KDV %${row.vatRate}: Matrah ${Money.formatCents(row.netBaseCents)} · KDV ${Money.formatCents(row.vatAmountCents)}',
+                      tone: AppBadgeTone.neutral,
+                      compact: true,
+                    ),
+                ],
+              ),
+              if (_lastExportedCsvPath != null) ...[
+                const SizedBox(height: MmsSpacing.xs),
+                Text(
+                  'Kaydedildi: $_lastExportedCsvPath',
+                  key: const Key('sales_csv_export_banner'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: colors.successText,
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _quickRangeChip({
+    required Key key,
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return ChoiceChip(
+      key: key,
+      label: Text(label),
+      selected: selected,
+      onSelected: (_) => onTap(),
+      visualDensity: VisualDensity.compact,
+    );
+  }
+}
+
+enum _QuickReportRange {
+  all,
+  today,
+  week,
+  month,
 }

@@ -13,6 +13,8 @@ import '../../../../core/design_system/design_system.dart';
       return ('FİRE / HASAR', AppBadgeTone.warning);
     case 'GIRIS':
       return ('STOK GİRİŞİ', AppBadgeTone.success);
+    case 'DUZELTME':
+      return ('SAYIM / DÜZELTME', AppBadgeTone.info);
     case 'BASLANGIC_STOK':
       return ('BAŞLANGIÇ STOĞU', AppBadgeTone.neutral);
     default:

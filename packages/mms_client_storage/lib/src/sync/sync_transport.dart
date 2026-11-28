@@ -91,11 +91,23 @@ abstract interface class CatalogExtendedSyncTransport {
   });
 }
 
+/// Sprint 3: Hızlı stok düzeltme / fire (`STOCK_ADJUST`) taşıma sözleşmesi
+/// (mevcut `SyncTransport` test sahtelerini kırmamak için opsiyonel arayüz).
+abstract interface class StockAdjustmentSyncTransport {
+  Future<SyncResponse> postStockAdjustment({
+    required String hubUrl,
+    required String token,
+    required String payload,
+    Duration timeout = const Duration(seconds: 10),
+  });
+}
+
 class HttpSyncTransport
     implements
         SyncTransport,
         PostRestoreSyncTransport,
-        CatalogExtendedSyncTransport {
+        CatalogExtendedSyncTransport,
+        StockAdjustmentSyncTransport {
   final http.Client _client;
 
   /// Pilot tek-tenant/tek-store kimliği. Hub, mağaza verisi rotalarında
@@ -204,6 +216,15 @@ class HttpSyncTransport
     Duration timeout = const Duration(seconds: 10),
   }) =>
       _postJson(hubUrl, '/api/v1/stock/receipts', token, payload, timeout);
+
+  @override
+  Future<SyncResponse> postStockAdjustment({
+    required String hubUrl,
+    required String token,
+    required String payload,
+    Duration timeout = const Duration(seconds: 10),
+  }) =>
+      _postJson(hubUrl, '/api/v1/stock/adjustments', token, payload, timeout);
 
   @override
   Future<SyncResponse> getProducts({

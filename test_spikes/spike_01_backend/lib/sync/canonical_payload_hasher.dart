@@ -27,6 +27,7 @@ class CanonicalPayloadHasher {
     'PRODUCT_UPSERT',
     'CATEGORY_UPSERT',
     'STOCK_RECEIPT',
+    'STOCK_ADJUST',
   };
 
   static final RegExp sha256HexPattern = RegExp(r'^[0-9a-fA-F]{64}$');
@@ -138,6 +139,19 @@ class CanonicalPayloadHasher {
           'quantity': body['quantity'],
           'unit': body['unit'],
           'unit_purchase_price': body['unit_purchase_price'],
+          'note': body['note'],
+        };
+        break;
+      case 'STOCK_ADJUST':
+        rawCanonical = <String, dynamic>{
+          'hash_version': hashVersionV2Canonical,
+          'operation_type': 'STOCK_ADJUST',
+          'client_seq': body['client_seq'],
+          'adjustment_id': body['adjustment_id'],
+          'product_id': body['product_id'],
+          'delta': body['delta'],
+          'unit': body['unit'],
+          'movement_type': body['movement_type'],
           'note': body['note'],
         };
         break;

@@ -269,6 +269,11 @@ void main() {
 
         final targets = <File>[
           File(p.join(repoRoot, 'test_spikes', 'spike_01_backend', 'bin', 'server.dart')),
+          File(p.join(repoRoot, 'test_spikes', 'spike_01_backend', 'lib', 'server', 'spike_server.dart')),
+          File(p.join(repoRoot, 'test_spikes', 'spike_01_backend', 'lib', 'routes', 'pairing_routes.dart')),
+          File(p.join(repoRoot, 'test_spikes', 'spike_01_backend', 'lib', 'routes', 'catalog_routes.dart')),
+          File(p.join(repoRoot, 'test_spikes', 'spike_01_backend', 'lib', 'routes', 'sales_routes.dart')),
+          File(p.join(repoRoot, 'test_spikes', 'spike_01_backend', 'lib', 'routes', 'backup_routes.dart')),
           File(p.join(repoRoot, 'test_spikes', 'spike_01_backend', 'lib', 'backup', 'hub_restore_service.dart')),
           File(p.join(repoRoot, 'test_spikes', 'spike_01_backend', 'lib', 'backup', 'hub_backup_state_store.dart')),
           File(p.join(repoRoot, 'packages', 'mms_client_storage', 'lib', 'src', 'backup', 'resumable_drive_uploader.dart')),
@@ -291,7 +296,9 @@ void main() {
           reason: 'Sessiz exception yutan catch blokları bulundu: $findings',
         );
 
-        final stateStoreSrc = targets[2].readAsStringSync();
+        final stateStoreSrc = targets
+            .firstWhere((f) => p.basename(f.path) == 'hub_backup_state_store.dart')
+            .readAsStringSync();
         expect(stateStoreSrc, contains('p.basename(quarantine)'));
       },
     );

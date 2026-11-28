@@ -15,6 +15,7 @@ import '../../../dashboard/dashboard_providers.dart';
 import '../../../diagnostics/application/system_status_notifier.dart';
 import '../../../pos/domain/money.dart';
 import '../../stock_providers.dart';
+import '../widgets/quick_stock_adjust_dialog.dart';
 import '../widgets/stock_movement_labels.dart';
 import 'stock_receipt_screen.dart';
 
@@ -384,7 +385,7 @@ class _StockScreenState extends ConsumerState<StockScreen>
               ),
             ),
           ),
-          const SizedBox(width: 112),
+          const SizedBox(width: 196),
         ],
       ),
       itemCount: items.length,
@@ -457,10 +458,24 @@ class _StockScreenState extends ConsumerState<StockScreen>
                 ),
               ),
               SizedBox(
-                width: 112,
+                width: 196,
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
+                    AppIconButton(
+                      key: Key('stock_quick_add_${p.id}'),
+                      icon: Icons.add_circle_outline_rounded,
+                      tooltip: 'Hızlı Stok Ekle (+)',
+                      onPressed: () =>
+                          _openQuickAdjust(p, QuickStockAdjustMode.add),
+                    ),
+                    AppIconButton(
+                      key: Key('stock_quick_adjust_${p.id}'),
+                      icon: Icons.remove_circle_outline_rounded,
+                      tooltip: 'Fire / Sayım Düzelt',
+                      onPressed: () =>
+                          _openQuickAdjust(p, QuickStockAdjustMode.adjust),
+                    ),
                     AppIconButton(
                       icon: Icons.history_rounded,
                       tooltip: 'Fiyat Geçmişi',
@@ -544,6 +559,34 @@ class _StockScreenState extends ConsumerState<StockScreen>
                       fontWeight: FontWeight.w600,
                       color: colors.textSecondary,
                       fontFeatures: MmsTypography.tabularFigures,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: MmsSpacing.sm),
+              Row(
+                children: [
+                  Expanded(
+                    child: AppButton(
+                      key: Key('stock_mobile_quick_add_${p.id}'),
+                      label: 'Stok Ekle (+)',
+                      icon: Icons.add_rounded,
+                      variant: AppButtonVariant.emerald,
+                      minHeight: 48,
+                      onPressed: () =>
+                          _openQuickAdjust(p, QuickStockAdjustMode.add),
+                    ),
+                  ),
+                  const SizedBox(width: MmsSpacing.xs),
+                  Expanded(
+                    child: AppButton(
+                      key: Key('stock_mobile_quick_adjust_${p.id}'),
+                      label: 'Fire / Düzelt',
+                      icon: Icons.tune_rounded,
+                      variant: AppButtonVariant.secondary,
+                      minHeight: 48,
+                      onPressed: () =>
+                          _openQuickAdjust(p, QuickStockAdjustMode.adjust),
                     ),
                   ),
                 ],
@@ -692,6 +735,28 @@ class _StockScreenState extends ConsumerState<StockScreen>
       MaterialPageRoute(builder: (_) => const StockReceiptScreen()),
     );
     if (mounted) ref.invalidate(stockOverviewProvider);
+  }
+
+  Future<void> _openQuickAdjust(
+    LocalProduct product,
+    QuickStockAdjustMode mode,
+  ) async {
+    final changed = await showDialog<bool>(
+      context: context,
+      builder: (_) => QuickStockAdjustDialog(
+        product: product,
+        initialMode: mode,
+      ),
+    );
+    if (!mounted || changed != true) return;
+    ref.invalidate(stockOverviewProvider);
+    AppSnackbar.show(
+      context,
+      message: mode == QuickStockAdjustMode.add
+          ? '${product.name} için stok eklendi.'
+          : '${product.name} stoğu güncellendi.',
+      tone: AppBadgeTone.success,
+    );
   }
 
   Future<void> _openPriceHistory(LocalProduct p) async {

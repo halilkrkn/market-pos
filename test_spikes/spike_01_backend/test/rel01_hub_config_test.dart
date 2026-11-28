@@ -84,7 +84,7 @@ void main() {
   });
 
   test('PAIR-CA: Hub main() kök CA yolunu sunucuya geçirir (QR parmak izi ve /pairing/ca-cert)', () {
-    final src = File(p.join(Directory.current.path, 'bin', 'server.dart')).readAsStringSync();
+    final src = File(p.join(Directory.current.path, 'lib', 'server', 'spike_server.dart')).readAsStringSync();
     expect(src, contains('caCertPath: startup.caCertPath'));
     expect(src, isNot(contains("Platform.environment['ROOT_CA_CERT_FILE']")));
   });

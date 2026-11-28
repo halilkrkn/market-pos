@@ -1112,4 +1112,38 @@ class _TrackedClientStorageRepository extends ClientStorageRepository {
           missingSeqs: missingSeqs,
         ),
       );
+
+  @override
+  Future<StockAdjustmentResult> adjustStock({
+    required String adjustmentId,
+    required String productId,
+    required int deltaMilli,
+    required String movementType,
+    required String note,
+    required String deviceId,
+    DateTime? occurredAt,
+  }) =>
+      _service.runOperation(
+        () => _delegate.adjustStock(
+          adjustmentId: adjustmentId,
+          productId: productId,
+          deltaMilli: deltaMilli,
+          movementType: movementType,
+          note: note,
+          deviceId: deviceId,
+          occurredAt: occurredAt,
+        ),
+      );
+
+  @override
+  Future<SalesReportQueryData> getSalesReportData({
+    DateTime? startDate,
+    DateTime? endDate,
+  }) =>
+      _service.runOperation(
+        () => _delegate.getSalesReportData(
+          startDate: startDate,
+          endDate: endDate,
+        ),
+      );
 }

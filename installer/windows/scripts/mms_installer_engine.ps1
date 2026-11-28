@@ -27,7 +27,8 @@ param(
     [string]$SimulatedExistingServices = "",
     [string]$AclScriptPath = "",
     [string]$FirewallScriptPath = "",
-    [string]$ConfigTemplatePath = ""
+    [string]$ConfigTemplatePath = "",
+    [string]$DesktopShortcutDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -4385,14 +4386,83 @@ if ($Action -eq "VerifyPrerequisites") {
     }
 }
 
+function Ensure-DesktopShortcut {
+    param(
+        [string]$TargetInstallDir,
+        [string]$DataRoot,
+        [string]$OverrideDesktopDir = ""
+    )
+
+    if ([string]::IsNullOrWhiteSpace($TargetInstallDir)) {
+        return ""
+    }
+    $normInstallDir = Normalize-InstallerPath $TargetInstallDir
+    $clientDir = Join-Path $normInstallDir "client"
+    $targetExe = Join-Path $clientDir "market_pos.exe"
+    if (-not (Test-Path -LiteralPath $targetExe -PathType Leaf)) {
+        return ""
+    }
+
+    $desktopDir = $OverrideDesktopDir
+    if ([string]::IsNullOrWhiteSpace($desktopDir)) {
+        if ($TestSandboxMode) {
+            $desktopDir = Join-Path (Normalize-InstallerPath $DataRoot) "sandbox_desktop"
+        }
+        else {
+            $desktopDir = [Environment]::GetFolderPath("CommonDesktopDirectory")
+            if ([string]::IsNullOrWhiteSpace($desktopDir) -and -not [string]::IsNullOrWhiteSpace($env:PUBLIC)) {
+                $desktopDir = Join-Path $env:PUBLIC "Desktop"
+            }
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($desktopDir)) {
+        return ""
+    }
+    $desktopDir = Normalize-InstallerPath $desktopDir
+    if (-not (Test-Path -LiteralPath $desktopDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $desktopDir -Force | Out-Null
+    }
+
+    $shortcutPath = Join-Path $desktopDir "Market MMS.lnk"
+    $shell = $null
+    $shortcut = $null
+    try {
+        $shell = New-Object -ComObject WScript.Shell
+        $shortcut = $shell.CreateShortcut($shortcutPath)
+        $shortcut.TargetPath = $targetExe
+        $shortcut.WorkingDirectory = $clientDir
+        $shortcut.IconLocation = "$targetExe,0"
+        $shortcut.Description = "Market Management System (MMS)"
+        $shortcut.Save()
+    }
+    finally {
+        if ($null -ne $shortcut) {
+            try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($shortcut) } catch {}
+        }
+        if ($null -ne $shell) {
+            try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell) } catch {}
+        }
+    }
+    return $shortcutPath
+}
+
 if ($Action -eq "Commit") {
     $script:CurrentInstallerStage = "Commit"
     try {
+        $desktopShortcutPath = ""
+        try {
+            $desktopShortcutPath = Ensure-DesktopShortcut -TargetInstallDir $InstallDir -DataRoot $ProgramDataRoot -OverrideDesktopDir $DesktopShortcutDir
+        }
+        catch {
+            Write-InstallerDiagnosticLog -DataRoot $ProgramDataRoot -ExitCode 0 -Code "WARN_DESKTOP_SHORTCUT" `
+                -Message ("Masaustu kisayolu guncellenemedi: " + $_.Exception.Message) -Stage "Commit"
+        }
         Remove-InstallerTxArtifacts -TargetInstallDir $InstallDir -TargetDataRoot $ProgramDataRoot
         $out = [ordered]@{
-            status      = "COMMITTED"
-            app_version = $AppVersion
-            msi_managed = [bool]$MsiManaged
+            status                = "COMMITTED"
+            app_version           = $AppVersion
+            msi_managed           = [bool]$MsiManaged
+            desktop_shortcut_path = $desktopShortcutPath
         }
         Write-Output ($out | ConvertTo-Json -Compress)
         exit 0
@@ -4990,6 +5060,15 @@ try {
         }
     }
 
+    $desktopShortcutPath = ""
+    try {
+        $desktopShortcutPath = Ensure-DesktopShortcut -TargetInstallDir $InstallDir -DataRoot $ProgramDataRoot -OverrideDesktopDir $DesktopShortcutDir
+    }
+    catch {
+        Write-InstallerDiagnosticLog -DataRoot $ProgramDataRoot -ExitCode 0 -Code "WARN_DESKTOP_SHORTCUT" `
+            -Message ("Masaustu kisayolu olusturulamadi: " + $_.Exception.Message) -Stage "WriteManifest"
+    }
+
     # 7. Kurulum manifestini kaydet (Yalnizca TUM adimlar basariliysa!)
     $script:CurrentInstallerStage = "WriteManifest"
     $hasRecoveryKeyFile = Test-Path (Join-Path $ProgramDataRoot "security\backup_recovery_key.dpapi")
@@ -5004,6 +5083,7 @@ try {
         pre_upgrade_backup_path = $preUpgradeBackupPath
         acl_script_path         = $AclScriptPath
         firewall_script_path    = $FirewallScriptPath
+        desktop_shortcut_path   = $desktopShortcutPath
         msi_managed             = [bool]$MsiManaged
         recovery_key_configured = ($hasRecoveryKeyFile -or [bool]$healthResult.recovery_key_configured)
         health_verified         = [bool]$healthResult.verified
