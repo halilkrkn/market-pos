@@ -717,17 +717,9 @@ extension _PairingRoutes on SpikeServer {
         String? issuedToken;
         await writeQueue.enqueue(() async {
           await db.transaction(() async {
-            final sealed = await (db.select(db.hubMetadata)
-                  ..where((m) => m.key.equals('owner_bootstrap_completed')))
-                .getSingleOrNull();
-            if (sealed != null && sealed.value == 'true') {
-              throw _ValidationException(
-                409,
-                'ERR_OWNER_ALREADY_BOOTSTRAPPED',
-                'Tek seferlik OWNER bootstrap daha önce tamamlanmıştır; tekrar kullanılamaz.',
-              );
-            }
-
+            // Tek kullanicili yerel market PC kurtarma: 127.0.0.1 loopback uzerinden
+            // token'ini kaybeden yerel Windows istemcisi mevcut verileri ve eslesmis
+            // telefonlari bozmadan yeni OWNER token alabilir (LAN/Wi-Fi 403 ile kapali).
             final existing = await (db.select(db.devices)
                   ..where((d) => d.deviceId.equals(targetDeviceId)))
                 .getSingleOrNull();
@@ -867,31 +859,9 @@ extension _PairingRoutes on SpikeServer {
         late final String issuedToken;
         await writeQueue.enqueue(() async {
           await db.transaction(() async {
-            final sealed = await (db.select(db.hubMetadata)
-                  ..where((m) => m.key.equals('owner_bootstrap_completed')))
-                .getSingleOrNull();
-            if (sealed != null && sealed.value == 'true') {
-              throw _ValidationException(
-                409,
-                'ERR_OWNER_ALREADY_BOOTSTRAPPED',
-                'Tek seferlik OWNER kurulumu daha önce tamamlanmıştır; tekrar kullanılamaz.',
-              );
-            }
-
-            final activeDevices = await (db.select(db.devices)
-                  ..where((d) => d.isActive.equals(true)))
-                .get();
-            final hasActiveOwner = activeDevices.any(
-              (d) => d.role.trim().toUpperCase() == 'OWNER',
-            );
-            if (hasActiveOwner) {
-              throw _ValidationException(
-                409,
-                'ERR_OWNER_ALREADY_BOOTSTRAPPED',
-                'Hub üzerinde zaten aktif bir OWNER cihazı kayıtlıdır.',
-              );
-            }
-
+            // Tek kullanicili yerel market PC kurtarma: 127.0.0.1 loopback uzerinden
+            // token'ini kaybeden yerel Windows istemcisi mevcut verileri ve eslesmis
+            // telefonlari bozmadan yeni OWNER token alabilir (LAN/Wi-Fi 403 ile kapali).
             final existing = await (db.select(db.devices)
                   ..where((d) => d.deviceId.equals(targetDeviceId)))
                 .getSingleOrNull();
