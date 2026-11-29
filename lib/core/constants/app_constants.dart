@@ -1,8 +1,8 @@
 /// MARKET MMS - Genel İstemci Sabitleri
 class AppConstants {
   static const String appName = 'Market Management System (MMS)';
-  static const String appVersion = '1.0.12';
-  static const int appBuildNumber = 13;
+  static const String appVersion = '1.0.13';
+  static const int appBuildNumber = 14;
 
   // Uzaktan Güncelleme Kaynağı (GitHub Releases + SHA256SUMS.txt doğrulaması)
   static const String githubReleasesApiUrl =

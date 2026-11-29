@@ -145,7 +145,7 @@ class HubPairingAdminClient {
       403 when code == 'ERR_LOOPBACK_REQUIRED' => 'Bu işlem yalnızca Hub bilgisayarından yapılabilir.',
       403 when code == 'ERR_OWNER_ROLE_REQUIRED' => 'Bu işlem için ana bilgisayar (OWNER) yetkisi gereklidir.',
       403 => 'Yönetici anahtarı hatalı.',
-      503 => 'Hub yönetici işlemleri yapılandırılmamış (admin secret dosyası yok).',
+      503 when code == 'ERR_ADMIN_NOT_CONFIGURED' => 'Hub yönetici işlemleri yapılandırılmamış (admin secret dosyası yok).',
       _ => body['message'] as String? ?? 'Hub isteği başarısız (HTTP ${resp.statusCode}).',
     };
     throw HubPairingAdminException(code, message);
