@@ -56,7 +56,7 @@ void main() {
     expect(gitignore, anyOf(contains('*.jks'), contains('*.keystore')));
   });
 
-  test('Phase 1.1: pubspec.yaml sürümü 1.0.10+11, Gradle Flutter sürüm alanlarını kullanır ve paketleme betiği dinamik sürüm üretir', () {
+  test('Phase 1.1: pubspec.yaml sürümü 1.0.11+12, Gradle Flutter sürüm alanlarını kullanır ve paketleme betiği dinamik sürüm üretir', () {
     final pubspec = File('pubspec.yaml').readAsStringSync();
     final versionMatch = RegExp(
       r'^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)\s*$',

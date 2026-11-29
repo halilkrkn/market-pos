@@ -396,6 +396,15 @@ class ClientSyncService {
       return const PostRestoreReconcileOutcome(reconcileRequired: false);
     }
 
+    if (hubRestoreEpoch.startsWith('reset_') && storedEpoch != null && storedEpoch != hubRestoreEpoch) {
+      await repository.resetLocalBusinessData();
+      await repository.saveStoredRestoreEpoch(deviceId, hubRestoreEpoch);
+      return PostRestoreReconcileOutcome(
+        reconcileRequired: true,
+        targetEpoch: hubRestoreEpoch,
+      );
+    }
+
     final localSyncedAfterHwm = await repository.getSyncedOutboxOperations(
       deviceId,
       afterSeq: hubHwm,

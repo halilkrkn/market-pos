@@ -127,7 +127,7 @@ class DiagnosticsView extends ConsumerWidget {
             const SizedBox(height: MmsSpacing.md),
 
             // Her iki platformda en altta varsayılanı kapalı teknik destek bölümü
-            _buildAdvancedSupportSection(context, status),
+            _buildAdvancedSupportSection(context, status, isDesktop),
           ],
         ),
       ),
@@ -201,6 +201,7 @@ class DiagnosticsView extends ConsumerWidget {
   Widget _buildAdvancedSupportSection(
     BuildContext context,
     SystemStatus status,
+    bool isDesktop,
   ) {
     final colors = context.mmsColors;
 
@@ -247,8 +248,10 @@ class DiagnosticsView extends ConsumerWidget {
               const DeviceSecurityCard(mode: DeviceSecurityCardMode.advanced),
               const SizedBox(height: MmsSpacing.md),
               const DiagnosticsExportCard(),
-              const SizedBox(height: MmsSpacing.md),
-              const DatabaseResetCard(),
+              if (isDesktop) ...[
+                const SizedBox(height: MmsSpacing.md),
+                const DatabaseResetCard(),
+              ],
             ],
           ),
         ),
