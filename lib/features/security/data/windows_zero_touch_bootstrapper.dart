@@ -99,6 +99,7 @@ class WindowsZeroTouchBootstrapper {
     required Future<void> Function(String deviceId, String token)
         onSaveDeviceToken,
     Future<void> Function()? onRefreshAfterBootstrap,
+    bool verifyLoopbackPinOnStartup = false,
   }) {
     if (_inFlight != null) {
       return _inFlight!;
@@ -109,6 +110,7 @@ class WindowsZeroTouchBootstrapper {
       onSavePinnedCa: onSavePinnedCa,
       onSaveDeviceToken: onSaveDeviceToken,
       onRefreshAfterBootstrap: onRefreshAfterBootstrap,
+      verifyLoopbackPinOnStartup: verifyLoopbackPinOnStartup,
     );
     _inFlight = future;
     future.whenComplete(() {
@@ -127,6 +129,7 @@ class WindowsZeroTouchBootstrapper {
     required Future<void> Function(String deviceId, String token)
         onSaveDeviceToken,
     Future<void> Function()? onRefreshAfterBootstrap,
+    bool verifyLoopbackPinOnStartup = false,
   }) async {
     final isWin = isWindowsPlatform();
     if (!isEligibleLoopbackHubUrl(hubBaseUrl, isWindowsOverride: isWin)) {
@@ -204,6 +207,29 @@ class WindowsZeroTouchBootstrapper {
           status: WindowsZeroTouchStatus.failed,
           message: 'Yerel Hub sertifika sabitlemesi tamamlanamadı.',
         );
+      }
+    }
+
+    if (hasPinnedCa && !caPinnedNow && verifyLoopbackPinOnStartup) {
+      try {
+        final canonical = await pairingClient.fetchLoopbackRootCaTofu(
+          hubBaseUrl: cleanBaseUrl,
+          requestTimeout: requestTimeout,
+          isWindowsOverride: isWin,
+        );
+        if (canonical.sha256Hex != currentConfig.normalizedPinSha256) {
+          currentConfig = await onSavePinnedCa(
+            canonical.sha256Hex,
+            canonical.toPem(),
+          );
+          caPinnedNow = true;
+          logger.info(
+            'zero_touch',
+            'Windows yerel Hub Kök CA sertifikası güncellendi.',
+          );
+        }
+      } catch (_) {
+        // Yerel Hub geçici olarak kapalıysa mevcut sabitlenmiş CA korunur.
       }
     }
 
@@ -406,6 +432,7 @@ final windowsZeroTouchRunnerProvider =
     final setup = ref.read(setupConfigProvider);
     return bootstrapper.run(
       hubBaseUrl: hubUrl,
+      verifyLoopbackPinOnStartup: true,
       setupConfig: setup,
       onSavePinnedCa: (sha256Hex, caCertPem) {
         return ref.read(setupConfigProvider.notifier).updateTlsPinning(
@@ -442,7 +469,7 @@ final windowsZeroTouchStartupProvider = Provider<void>((ref) {
     if (!wasOnline && isNowOnline) {
       final setup = ref.read(setupConfigProvider);
       final auth = ref.read(deviceAuthProvider);
-      if (!setup.hasPinnedCertificate || !auth.hasStoredToken) {
+      if (!setup.hasPinnedCertificate || !auth.hasStoredToken || Platform.isWindows) {
         unawaited(ref.read(windowsZeroTouchRunnerProvider)());
       }
     }

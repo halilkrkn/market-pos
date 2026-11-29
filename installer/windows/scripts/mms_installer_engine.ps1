@@ -3749,7 +3749,37 @@ function Ensure-LocalHubTlsCertificates {
         ((Get-Item -LiteralPath $srvKeyPath).Length -gt 0)
 
     if ($alreadyPresent) {
-        return $true
+        $currentLanIp = Resolve-PrimaryPhysicalLanIpv4
+        $sanMatchesLanIp = $true
+        if (-not [string]::IsNullOrWhiteSpace($currentLanIp)) {
+            $sanMatchesLanIp = $false
+            try {
+                $existingSrvCert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($srvCrtPath)
+                try {
+                    foreach ($ext in $existingSrvCert.Extensions) {
+                        if ($ext.Oid -and $ext.Oid.Value -eq "2.5.29.17") {
+                            $sanText = $ext.Format($false)
+                            if ($sanText -match ("(?<![0-9\.])" + [regex]::Escape($currentLanIp) + "(?![0-9\.])")) {
+                                $sanMatchesLanIp = $true
+                                break
+                            }
+                        }
+                    }
+                }
+                finally {
+                    $existingSrvCert.Dispose()
+                }
+            }
+            catch {
+                $sanMatchesLanIp = $false
+            }
+        }
+        if ($sanMatchesLanIp) {
+            if (-not [string]::IsNullOrWhiteSpace($currentLanIp)) {
+                Update-HubConfigAfterTlsProvision -ConfigPath $ConfigPath -LanIp $currentLanIp
+            }
+            return $true
+        }
     }
 
     $existedCa = Test-Path -LiteralPath $caCrtPath
