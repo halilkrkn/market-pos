@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -150,7 +151,7 @@ final hubBackupOAuthHandoffServiceProvider =
   final clientId = ref.watch(googleDriveClientIdProvider);
   final clientSecret = ref.watch(googleDriveClientSecretProvider);
 
-  return HubBackupOAuthHandoffService(
+  final service = HubBackupOAuthHandoffService(
     clientId: clientId,
     clientSecret: clientSecret.isEmpty ? null : clientSecret,
     readHubUrl: () => ref.read(hubConnectionProvider).activeHubUrl ?? '',
@@ -167,4 +168,6 @@ final hubBackupOAuthHandoffServiceProvider =
     httpClient: client,
     isWindowsOverride: Platform.isWindows && !isAndroid,
   );
+  ref.onDispose(() => unawaited(service.cancel()));
+  return service;
 });

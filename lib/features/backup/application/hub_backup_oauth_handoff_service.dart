@@ -58,6 +58,11 @@ class HubBackupOAuthHandoffService {
   final Future<void> Function(Uri url) openBrowser;
   final bool? isWindowsOverride;
 
+  HttpServer? _activeCallbackServer;
+  Completer<HttpRequest?>? _activeRequestCompleter;
+  bool _isConnecting = false;
+  bool _cancelRequested = false;
+
   HubBackupOAuthHandoffService({
     required this.clientId,
     this.clientSecret,
@@ -70,6 +75,21 @@ class HubBackupOAuthHandoffService {
 
   bool get isSupportedPlatform => isWindowsOverride ?? Platform.isWindows;
   bool get isConfigured => isSupportedPlatform && clientId.trim().isNotEmpty;
+  bool get isConnecting => _isConnecting;
+
+  /// Bekleyen OAuth loopback dinleyicisini ve aktif bağlantı akışını anında iptal eder.
+  Future<void> cancel() async {
+    _cancelRequested = true;
+    final completer = _activeRequestCompleter;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete(null);
+    }
+    final server = _activeCallbackServer;
+    _activeCallbackServer = null;
+    if (server != null) {
+      await server.close(force: true);
+    }
+  }
 
   /// Windows üzerinde tarayıcı PKCE akışını başlatır ve alınan kodu + doğrulayıcıyı
   /// Hub'a devreder (yalnızca Windows masaüstünde desteklenir).
@@ -89,9 +109,47 @@ class HubBackupOAuthHandoffService {
         'Google OAuth istemci kimliği tanımlı değil.',
       );
     }
+    if (_isConnecting) {
+      throw const DriveBackupException(
+        'ERR_OAUTH_IN_PROGRESS',
+        'Devam eden bir Google Drive bağlantısı zaten var.',
+      );
+    }
 
+    _isConnecting = true;
+    _cancelRequested = false;
     final callbackServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    StreamSubscription<HttpRequest>? sub;
     try {
+      if (_cancelRequested) {
+        throw const DriveBackupException(
+          'ERR_OAUTH_CANCELLED',
+          'Google Drive bağlantısı iptal edildi.',
+        );
+      }
+
+      _activeCallbackServer = callbackServer;
+      final requestCompleter = Completer<HttpRequest?>();
+      _activeRequestCompleter = requestCompleter;
+      sub = callbackServer.listen(
+        (req) {
+          if (!requestCompleter.isCompleted) {
+            requestCompleter.complete(req);
+          }
+        },
+        onError: (Object error, StackTrace stack) {
+          if (!requestCompleter.isCompleted) {
+            requestCompleter.complete(null);
+          }
+        },
+        onDone: () {
+          if (!requestCompleter.isCompleted) {
+            requestCompleter.complete(null);
+          }
+        },
+        cancelOnError: true,
+      );
+
       final flow = GoogleOAuthDesktopFlow(
         clientId: clientId,
         clientSecret: clientSecret,
@@ -100,8 +158,20 @@ class HubBackupOAuthHandoffService {
       final redirectUri = 'http://127.0.0.1:${callbackServer.port}/';
       final session = flow.begin(redirectUri: redirectUri);
       await openBrowser(session.authorizationUri);
+      if (_cancelRequested) {
+        throw const DriveBackupException(
+          'ERR_OAUTH_CANCELLED',
+          'Google Drive bağlantısı iptal edildi.',
+        );
+      }
 
-      final request = await callbackServer.first.timeout(timeout);
+      final request = await requestCompleter.future.timeout(timeout);
+      if (request == null || _cancelRequested) {
+        throw const DriveBackupException(
+          'ERR_OAUTH_CANCELLED',
+          'Google Drive bağlantısı iptal edildi.',
+        );
+      }
       final callback = request.requestedUri;
       request.response
         ..statusCode = 200
@@ -110,6 +180,13 @@ class HubBackupOAuthHandoffService {
           '<html><body><h3>MARKET MMS: Google Drive yetkilendirmesi Master Hub\'a aktarıldı. Bu pencereyi kapatabilirsiniz.</h3></body></html>',
         );
       await request.response.close();
+
+      if (_cancelRequested) {
+        throw const DriveBackupException(
+          'ERR_OAUTH_CANCELLED',
+          'Google Drive bağlantısı iptal edildi.',
+        );
+      }
 
       final params = callback.queryParameters;
       if (params['state'] != session.state) {
@@ -144,7 +221,12 @@ class HubBackupOAuthHandoffService {
         'Google yetkilendirmesi zaman aşımına uğradı.',
       );
     } finally {
-      await callbackServer.close(force: true);
+      await sub?.cancel();
+      _activeRequestCompleter = null;
+      final server = _activeCallbackServer;
+      _activeCallbackServer = null;
+      await (server ?? callbackServer).close(force: true);
+      _isConnecting = false;
     }
   }
 

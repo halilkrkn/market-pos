@@ -30,8 +30,8 @@ class HelpShortcutsDialog extends StatelessWidget {
             children: [
               const _HelpRow('F1', 'Bu yardım penceresini açar'),
               const _HelpRow('F2', 'Seçili sepet satırının miktarını düzenler'),
-              const _HelpRow('F9', 'Kredi Kartı ile ödeme penceresini açar'),
-              const _HelpRow('F10', 'Nakit ödeme penceresini açar'),
+              const _HelpRow('F9', 'Kredi Kartı ile anında satışı tamamlar'),
+              const _HelpRow('F10', 'Nakit ile anında satışı tamamlar'),
               const _HelpRow(
                 'Esc',
                 'Açık modalı kapatır / barkod girişini temizler',

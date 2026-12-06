@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:market_pos/core/constants/app_constants.dart';
 import 'package:market_pos/features/updates/data/app_update_checker.dart';
 import 'package:market_pos/features/updates/data/app_update_installer.dart';
 import 'package:market_pos/features/updates/domain/app_update_info.dart';
@@ -157,6 +158,128 @@ $androidSha  MarketMMS-1.0.4-b5-android-TEST_ONLY.apk
         (await newerBuildChecker.checkGitHubRelease(platform: TargetPlatform.windows))
             .availability,
         AppUpdateAvailability.updateAvailable,
+      );
+    });
+
+    test('v1.0.14-b15 vs 1.0.14+15 upToDate, v1.0.15-b16 vs 1.0.14+15 updateAvailable ve AppConstants senkronu doğrulanır', () async {
+      // 1. v1.0.14-b15 vs 1.0.14+15 (inline +15) -> güncel (uyarı çıkmamalı)
+      final sameInlineChecker = AppUpdateChecker(
+        currentVersion: '1.0.14+15',
+        client: MockClient((request) async {
+          if (request.url.path.endsWith('/releases')) {
+            return http.Response(
+              buildReleasesJson(tagName: 'v1.0.14-b15'),
+              200,
+              headers: utf8JsonHeaders,
+            );
+          }
+          return http.Response(validShaSums, 200);
+        }),
+      );
+      expect(
+        (await sameInlineChecker.checkGitHubRelease(platform: TargetPlatform.windows))
+            .availability,
+        AppUpdateAvailability.upToDate,
+      );
+
+      // 2. v1.0.15-b16 vs 1.0.14+15 -> yeni güncelleme var
+      final upgradeChecker = AppUpdateChecker(
+        currentVersion: '1.0.14+15',
+        client: MockClient((request) async {
+          if (request.url.path.endsWith('/releases')) {
+            return http.Response(
+              buildReleasesJson(tagName: 'v1.0.15-b16'),
+              200,
+              headers: utf8JsonHeaders,
+            );
+          }
+          return http.Response(validShaSums, 200);
+        }),
+      );
+      expect(
+        (await upgradeChecker.checkGitHubRelease(platform: TargetPlatform.windows))
+            .availability,
+        AppUpdateAvailability.updateAvailable,
+      );
+
+      // 3. Varsayılan AppUpdateChecker() AppConstants (1.0.15 + build 16) ile v1.0.15-b16 -> upToDate
+      final defaultAppChecker = AppUpdateChecker(
+        client: MockClient((request) async {
+          if (request.url.path.endsWith('/releases')) {
+            return http.Response(
+              buildReleasesJson(tagName: 'v1.0.15-b16'),
+              200,
+              headers: utf8JsonHeaders,
+            );
+          }
+          return http.Response(validShaSums, 200);
+        }),
+      );
+      expect(AppConstants.appVersion, '1.0.15');
+      expect(AppConstants.appBuildNumber, 16);
+      expect(
+        (await defaultAppChecker.checkGitHubRelease(platform: TargetPlatform.windows))
+            .availability,
+        AppUpdateAvailability.upToDate,
+      );
+
+      // 4. checkManifestUrl de currentBuildNumber ile build karşılaştırması yapar
+      final manifestOlderBuildChecker = AppUpdateChecker(
+        currentVersion: '1.0.14',
+        currentBuildNumber: 14,
+        client: MockClient((_) async {
+          return http.Response(
+            jsonEncode({
+              'latest_version': '1.0.14-b15',
+              'min_supported_version': '1.0.0',
+            }),
+            200,
+          );
+        }),
+      );
+      expect(
+        (await manifestOlderBuildChecker.checkManifestUrl('https://hub.local/m.json'))
+            .availability,
+        AppUpdateAvailability.updateAvailable,
+      );
+
+      final manifestSameBuildChecker = AppUpdateChecker(
+        currentVersion: '1.0.14',
+        currentBuildNumber: 15,
+        client: MockClient((_) async {
+          return http.Response(
+            jsonEncode({
+              'latest_version': '1.0.14-b15',
+              'min_supported_version': '1.0.0',
+            }),
+            200,
+          );
+        }),
+      );
+      expect(
+        (await manifestSameBuildChecker.checkManifestUrl('https://hub.local/m.json'))
+            .availability,
+        AppUpdateAvailability.upToDate,
+      );
+
+      // 5. Kurulu sürüm (1.0.15+16) yayınlanandan (v1.0.14-b15) büyükse asla uyarı çıkmaz
+      final newerInstalledChecker = AppUpdateChecker(
+        currentVersion: '1.0.15+16',
+        client: MockClient((request) async {
+          if (request.url.path.endsWith('/releases')) {
+            return http.Response(
+              buildReleasesJson(tagName: 'v1.0.14-b15'),
+              200,
+              headers: utf8JsonHeaders,
+            );
+          }
+          return http.Response(validShaSums, 200);
+        }),
+      );
+      expect(
+        (await newerInstalledChecker.checkGitHubRelease(platform: TargetPlatform.windows))
+            .availability,
+        AppUpdateAvailability.upToDate,
       );
     });
 

@@ -212,31 +212,11 @@ void main() {
         await tester.tap(find.byKey(const Key('cash_pay_button')));
         await tester.pumpAndSettle();
 
-        final dialogFinder = find.byKey(const Key('payment_dialog'));
-        expect(dialogFinder, findsOneWidget);
-        expect(
-          find.descendant(of: dialogFinder, matching: find.text('NAKİT')),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: dialogFinder, matching: find.text('KART')),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: dialogFinder, matching: find.text('İptal')),
-          findsOneWidget,
-        );
+        expect(find.byKey(const Key('payment_dialog')), findsNothing);
         expect(find.textContaining('[F10]'), findsNothing);
         expect(find.textContaining('[F9]'), findsNothing);
         expect(find.textContaining('[Esc]'), findsNothing);
-
-        await tester.enterText(
-          find.byKey(const Key('cash_received_input')),
-          '50.00',
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('payment_confirm_button')));
-        await tester.pumpAndSettle();
+        expect(find.byType(SnackBar), findsOneWidget);
 
         expect(await localDb.getLocalSalesCount(), 1);
 

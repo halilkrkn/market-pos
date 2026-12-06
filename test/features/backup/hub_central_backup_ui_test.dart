@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,6 +13,7 @@ import 'package:market_pos/core/platform/mms_ui_profile.dart';
 import 'package:market_pos/core/security/secure_token_store.dart';
 import 'package:market_pos/core/security/security_providers.dart';
 import 'package:market_pos/core/storage/local_database_service.dart';
+import 'package:market_pos/features/backup/application/hub_backup_oauth_handoff_service.dart';
 import 'package:market_pos/features/backup/backup_providers.dart';
 import 'package:market_pos/features/backup/data/hub_backup_client.dart';
 import 'package:market_pos/features/backup/presentation/widgets/backup_management_card.dart';
@@ -456,6 +458,131 @@ void main() {
       await tester.tap(find.byKey(const Key('owner_bootstrap_button')));
       await tester.pumpAndSettle();
       expect(find.textContaining('Daha önce mühürlendi'), findsOneWidget);
+    });
+
+    test('HubBackupOAuthHandoffService.cancel() bekleyen OAuth dinleyicisini anında sonlandırır', () async {
+      final browserOpened = Completer<void>();
+      final service = HubBackupOAuthHandoffService(
+        clientId: 'test-client-id',
+        readHubUrl: () => 'https://127.0.0.1:8945',
+        buildAuthHeaders: () => const {},
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+        openBrowser: (_) async {
+          if (!browserOpened.isCompleted) browserOpened.complete();
+        },
+        isWindowsOverride: true,
+      );
+
+      final connectFuture = service.connectViaWindowsBrowser(
+        timeout: const Duration(minutes: 5),
+      );
+      final connectAssertion = expectLater(
+        connectFuture,
+        throwsA(
+          isA<DriveBackupException>().having(
+            (e) => e.code,
+            'code',
+            'ERR_OAUTH_CANCELLED',
+          ),
+        ),
+      );
+      await browserOpened.future;
+      expect(service.isConnecting, isTrue);
+
+      await service.cancel();
+      await connectAssertion;
+      expect(service.isConnecting, isFalse);
+
+      // İptal sonrası ikinci kez yeniden bağlantı başlatılabilir
+      final browserOpenedSecond = Completer<void>();
+      final secondConnect = HubBackupOAuthHandoffService(
+        clientId: 'test-client-id',
+        readHubUrl: () => 'https://127.0.0.1:8945',
+        buildAuthHeaders: () => const {},
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+        openBrowser: (_) async {
+          if (!browserOpenedSecond.isCompleted) browserOpenedSecond.complete();
+        },
+        isWindowsOverride: true,
+      );
+      final secondFuture = secondConnect.connectViaWindowsBrowser(
+        timeout: const Duration(minutes: 5),
+      );
+      final secondAssertion = expectLater(
+        secondFuture,
+        throwsA(isA<DriveBackupException>()),
+      );
+      await browserOpenedSecond.future;
+      await secondConnect.cancel();
+      await secondAssertion;
+    });
+
+    testWidgets('OAuth beklenirken Bağlantıyı İptal Et butonu gösterilir ve basılınca tüm Drive butonları hemen aktif olur', (tester) async {
+      final browserOpened = Completer<void>();
+      final service = HubBackupOAuthHandoffService(
+        clientId: 'test-client-id',
+        readHubUrl: () => 'https://127.0.0.1:8945',
+        buildAuthHeaders: () => const {},
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+        openBrowser: (_) async {
+          if (!browserOpened.isCompleted) browserOpened.complete();
+        },
+        isWindowsOverride: true,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ...commonUiOverrides(profile: const MmsUiProfile.desktop(), role: 'OWNER'),
+            hubBackupOAuthHandoffServiceProvider.overrideWithValue(service),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: SingleChildScrollView(child: HubCentralBackupCard())),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('hub_oauth_cancel_button')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('hub_oauth_connect_button')));
+      await browserOpened.future;
+      await tester.pump();
+
+      // Bekleme sırasında diğer Drive butonları pasif, İptal Et butonu aktiftir
+      expect(
+        tester.widget<FilledButton>(find.byKey(const Key('hub_oauth_connect_button'))).onPressed,
+        isNull,
+      );
+      expect(
+        tester.widget<OutlinedButton>(find.byKey(const Key('hub_backup_refresh_button'))).onPressed,
+        isNull,
+      );
+      final cancelBtn = find.byKey(const Key('hub_oauth_cancel_button'));
+      expect(cancelBtn, findsOneWidget);
+      expect(tester.widget<OutlinedButton>(cancelBtn).onPressed, isNotNull);
+
+      await tester.tap(cancelBtn);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+
+      // İptal sonrası İptal Et butonu kaybolur ve tüm Drive butonları yeniden aktif olur
+      expect(find.byKey(const Key('hub_oauth_cancel_button')), findsNothing);
+      expect(
+        tester.widget<FilledButton>(find.byKey(const Key('hub_oauth_connect_button'))).onPressed,
+        isNotNull,
+      );
+      expect(
+        tester.widget<OutlinedButton>(find.byKey(const Key('hub_backup_refresh_button'))).onPressed,
+        isNotNull,
+      );
+      expect(
+        tester.widget<FilledButton>(find.byKey(const Key('hub_manual_backup_button'))).onPressed,
+        isNotNull,
+      );
+      expect(find.textContaining('iptal edildi'), findsOneWidget);
     });
   });
 }

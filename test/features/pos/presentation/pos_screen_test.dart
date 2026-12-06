@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:market_pos/app/app.dart';
 import 'package:market_pos/core/network/api_client.dart';
+import 'package:market_pos/core/platform/mms_ui_profile.dart';
 import 'package:market_pos/core/storage/local_database_service.dart';
 import 'package:market_pos/features/diagnostics/application/system_status_notifier.dart';
 import 'package:market_pos/features/pos/presentation/widgets/payment_dialog.dart';
@@ -140,11 +141,12 @@ void main() {
       }
     });
 
-    Widget buildTestApp() {
+    Widget buildTestApp({MmsUiProfile? uiProfile}) {
       return ProviderScope(
         overrides: [
           localDatabaseServiceProvider.overrideWithValue(localDb),
           apiClientProvider.overrideWithValue(apiClient),
+          if (uiProfile != null) mmsUiProfileProvider.overrideWithValue(uiProfile),
         ],
         child: const MarketPosApp(),
       );
@@ -279,6 +281,8 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.f1);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('help_shortcuts_dialog')), findsOneWidget);
+      expect(find.text('Kredi Kartı ile anında satışı tamamlar'), findsOneWidget);
+      expect(find.text('Nakit ile anında satışı tamamlar'), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('help_shortcuts_dialog')), findsNothing);
@@ -292,7 +296,7 @@ void main() {
       expect(find.text('0.00 TL'), findsWidgets);
     });
 
-    testWidgets('4. F10 Nakit ödeme, eksik tutar kilidi, R-06 Enter koruması ve atomik DB kaydı', (tester) async {
+    testWidgets('4. F10 ve Nakit butonu penceresiz anında satış tamamlar ve atomik DB kaydı oluşturur', (tester) async {
       tester.view.physicalSize = const Size(1280, 760);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -302,45 +306,13 @@ void main() {
 
       await scanBarcodeInUi(tester, '8690504018241'); // 12.50 TL
 
-      // F10 ile Nakit ödeme modalı açılır
+      // F10 ile PaymentDialog açılmadan doğrudan Nakit satışı tamamlanır
       await tester.sendKeyEvent(LogicalKeyboardKey.f10);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('payment_dialog')), findsOneWidget);
-
-      // R-06: Modal açıkken barkod veya eksik tutar Enter'ı satışı tamamlamaz
-      await tester.enterText(find.byKey(const Key('cash_received_input')), '10.00');
-      await tester.pumpAndSettle();
-      final confirmBtnLocked =
-          tester.widget<ElevatedButton>(find.byKey(const Key('payment_confirm_button')));
-      expect(confirmBtnLocked.onPressed, isNull);
-
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pumpAndSettle();
-      expect(await localDb.getLocalSalesCount(), equals(0));
-
-      // Esc ile modal kapanır, satış oluşmaz
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('payment_dialog')), findsNothing);
-      expect(await localDb.getLocalSalesCount(), equals(0));
-
-      // Tekrar F10 aç ve geçerli 50.00 TL ile satışı tamamla -> Para üstü 37.50 TL
-      await tester.sendKeyEvent(LogicalKeyboardKey.f10);
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const Key('cash_received_input')), '50.00');
-      await tester.pumpAndSettle();
-      expect(find.text('37.50 TL'), findsOneWidget);
-
-      // R-06: Yeterli nakit varken bile Enter sızıntısı onay butonu basılmadan satışı tamamlamaz
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('payment_dialog')), findsOneWidget);
-      expect(await localDb.getLocalSalesCount(), equals(0));
-
-      await tester.tap(find.byKey(const Key('payment_confirm_button')));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('payment_dialog')), findsNothing);
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.textContaining('Satış tamamlandı'), findsWidgets);
       expect(find.text('Bekleyen Outbox: 1'), findsOneWidget);
       expect(await localDb.getLocalSalesCount(), equals(1));
       expect(await localDb.getPendingOutboxCount(), equals(1));
@@ -348,9 +320,22 @@ void main() {
       final sales = await localDb.database.select(localDb.database.localSales).get();
       expect(sales.single.paymentMethod, equals('CASH'));
       expect(sales.single.totalAmount, equals(1250));
+      final cashOutbox = await localDb.repository.getUnsyncedOutboxOperations('POS-WIN-01');
+      final cashPayload = jsonDecode(cashOutbox.single.payload) as Map<String, dynamic>;
+      expect(cashPayload['payment_method'], equals('CASH'));
+      expect(cashPayload['total_amount'], equals(1250));
+
+      // Nakit butonuna basınca da penceresiz anında satış tamamlanır
+      await scanBarcodeInUi(tester, '8690504018241'); // 12.50 TL
+      await tester.tap(find.byKey(const Key('cash_pay_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('payment_dialog')), findsNothing);
+      expect(await localDb.getLocalSalesCount(), equals(2));
+      expect(await localDb.getPendingOutboxCount(), equals(2));
     });
 
-    testWidgets('5. F9 Kart ödeme, harici POS manuel giriş teyit zorunluluğu ve CARD outbox kaydı', (tester) async {
+    testWidgets('5. F9 ve Kredi Kartı butonu penceresiz anında satış tamamlar ve CARD outbox kaydı oluşturur', (tester) async {
       tester.view.physicalSize = const Size(1280, 760);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -360,27 +345,13 @@ void main() {
 
       await scanBarcodeInUi(tester, '8690504018241'); // 12.50 TL
 
-      // F9 ile Kart modalı açılır
+      // F9 ile PaymentDialog açılmadan doğrudan Kart satışı tamamlanır
       await tester.sendKeyEvent(LogicalKeyboardKey.f9);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('payment_dialog')), findsOneWidget);
-
-      // Manuel POS teyidi işaretlenmeden onay butonu kilitlidir
-      final cardConfirmBefore =
-          tester.widget<ElevatedButton>(find.byKey(const Key('payment_confirm_button')));
-      expect(cardConfirmBefore.onPressed, isNull);
-
-      await tester.tap(find.byKey(const Key('card_manual_confirm_checkbox')));
-      await tester.pumpAndSettle();
-
-      final cardConfirmAfter =
-          tester.widget<ElevatedButton>(find.byKey(const Key('payment_confirm_button')));
-      expect(cardConfirmAfter.onPressed, isNotNull);
-
-      await tester.tap(find.byKey(const Key('payment_confirm_button')));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('payment_dialog')), findsNothing);
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.textContaining('Kredi Kartı'), findsWidgets);
       expect(await localDb.getLocalSalesCount(), equals(1));
       expect(await localDb.getPendingOutboxCount(), equals(1));
       final outbox = await localDb.repository.getUnsyncedOutboxOperations('POS-WIN-01');
@@ -390,41 +361,44 @@ void main() {
         outbox.single.payloadHash,
         equals(ClientStorageRepository.computeSaleRequestHash(payload)),
       );
+
+      // Kredi Kartı butonuna basınca da penceresiz anında satış tamamlanır
+      await scanBarcodeInUi(tester, '8690504018241');
+      await tester.tap(find.byKey(const Key('card_pay_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('payment_dialog')), findsNothing);
+      expect(await localDb.getLocalSalesCount(), equals(2));
+      expect(await localDb.getPendingOutboxCount(), equals(2));
     });
 
-    testWidgets('6. Kart teyidi sonrası ödeme yöntemi değiştirilirse teyit sıfırlanır (Güvenlik #9)', (tester) async {
-      tester.view.physicalSize = const Size(1280, 760);
+    testWidgets('6. Mobilde (Android) tek tıkla Nakit/Kart satışı penceresiz tamamlanır ve çift tıklama koruması çalışır', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(buildTestApp());
+      await tester.pumpWidget(buildTestApp(uiProfile: const MmsUiProfile.mobile()));
       await tester.pumpAndSettle();
 
+      // Mobilde Nakit tek tıkla tamamlanır
       await scanBarcodeInUi(tester, '8690504018241');
-      await tester.sendKeyEvent(LogicalKeyboardKey.f9);
+      await tester.tap(find.byKey(const Key('cash_pay_button')));
+      await tester.tap(find.byKey(const Key('cash_pay_button')));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('card_manual_confirm_checkbox')));
-      await tester.pumpAndSettle();
-      expect(
-        tester.widget<ElevatedButton>(find.byKey(const Key('payment_confirm_button'))).onPressed,
-        isNotNull,
-      );
+      expect(find.byKey(const Key('payment_dialog')), findsNothing);
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(await localDb.getLocalSalesCount(), equals(1));
 
-      // F10 ile Nakit'e geç, ardından F9 ile tekrar Kart'a dön -> Kart teyidi sıfırlanmış olmalı
-      await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+      // SnackBar otomatik kapandıktan sonra Kredi Kartı butonu tekrar erişilebilir ve tek tıkla tamamlanır
+      await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
-      await tester.sendKeyEvent(LogicalKeyboardKey.f9);
+      await scanBarcodeInUi(tester, '8690504018241');
+      await tester.tap(find.byKey(const Key('card_pay_button')));
       await tester.pumpAndSettle();
 
-      final checkbox = tester.widget<CheckboxListTile>(
-        find.byKey(const Key('card_manual_confirm_checkbox')),
-      );
-      expect(checkbox.value, isFalse);
-      expect(
-        tester.widget<ElevatedButton>(find.byKey(const Key('payment_confirm_button'))).onPressed,
-        isNull,
-      );
+      expect(find.byKey(const Key('payment_dialog')), findsNothing);
+      expect(await localDb.getLocalSalesCount(), equals(2));
     });
 
     testWidgets('7. PaymentDialog callback exception fırlattığında kilitlenmez ve hata gösterir (Güvenlik #10)', (tester) async {
@@ -501,12 +475,13 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.f9);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('payment_dialog')), findsNothing);
+      expect(await localDb.getLocalSalesCount(), equals(0));
 
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('product_search_dialog')), findsNothing);
 
-      // Sepette ürün varken DB'de fiyat güncellenirse F10 ödeme modalı sessizce tamamlayamaz
+      // Sepette ürün varken DB'de fiyat güncellenirse F10 anında satışı sessizce tamamlamaz
       await localDb.repository.upsertProducts([
         const LocalProductsCompanion(
           id: Value('prod_ekmek'),
@@ -525,19 +500,10 @@ void main() {
 
       await tester.sendKeyEvent(LogicalKeyboardKey.f10);
       await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const Key('cash_received_input')), '20.00');
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('payment_confirm_button')));
-      await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('payment_dialog')), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('payment_dialog')),
-          matching: find.textContaining('değişti'),
-        ),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('payment_dialog')), findsNothing);
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.textContaining('değişti'), findsWidgets);
       expect(await localDb.getLocalSalesCount(), equals(0));
     });
   });

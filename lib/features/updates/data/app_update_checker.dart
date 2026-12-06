@@ -77,7 +77,7 @@ class AppUpdateChecker {
           message: 'Güncelleme manifesti güvenli değil, dikkate alınmadı: $problem',
         );
       }
-      final currentSem = SemanticVersion.parse(currentVersion);
+      final currentSem = SemanticVersion.parse(_effectiveCurrentVersion());
       final latestSem = SemanticVersion.parse(manifest.latestVersion);
       final minSem = SemanticVersion.parse(manifest.minSupportedVersion);
 

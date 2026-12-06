@@ -9,6 +9,7 @@ import '../../../../core/theme/design_tokens.dart';
 import '../../../../core/utils/user_friendly_error_mapper.dart';
 import '../../../diagnostics/presentation/widgets/diagnostics_card_helpers.dart';
 import '../../../sync/application/hub_connection_notifier.dart';
+import '../../application/hub_backup_oauth_handoff_service.dart';
 import '../../backup_providers.dart';
 import '../../data/hub_backup_client.dart';
 
@@ -27,6 +28,8 @@ class _HubCentralBackupCardState extends ConsumerState<HubCentralBackupCard> {
   final _restorePasswordController = TextEditingController();
 
   bool _isBusy = false;
+  bool _isConnectingOAuth = false;
+  HubBackupOAuthHandoffService? _activeOAuthHandoff;
   HubCentralBackupOverview? _overview;
   List<HubDriveRemoteBackup> _driveBackups = const [];
   String? _selectedDriveFileId;
@@ -85,7 +88,9 @@ class _HubCentralBackupCardState extends ConsumerState<HubCentralBackupCard> {
     } on DriveBackupException catch (e) {
       if (!mounted) return;
       setState(() {
-        _statusTone = AppBadgeTone.danger;
+        _statusTone = e.code == 'ERR_OAUTH_CANCELLED'
+            ? AppBadgeTone.info
+            : AppBadgeTone.danger;
         _statusMessage = e.message;
       });
     } catch (e) {
@@ -131,18 +136,38 @@ class _HubCentralBackupCardState extends ConsumerState<HubCentralBackupCard> {
   }
 
   Future<void> _connectHubDrive() async {
-    await _runBusy(() async {
-      final handoff = ref.read(hubBackupOAuthHandoffServiceProvider);
-      final res = await handoff.connectViaWindowsBrowser();
-      final overview = await ref.read(hubBackupClientProvider).fetchStatus();
-      if (!mounted) return;
-      setState(() {
-        _overview = overview;
-        _statusTone = AppBadgeTone.success;
-        _statusMessage =
-            'Google Drive bağlantısı tamamlandı (${res.accountEmail ?? 'Bağlı'}).';
-      });
+    final handoff = ref.read(hubBackupOAuthHandoffServiceProvider);
+    setState(() {
+      _isConnectingOAuth = true;
+      _activeOAuthHandoff = handoff;
     });
+    try {
+      await _runBusy(() async {
+        final res = await handoff.connectViaWindowsBrowser();
+        final overview = await ref.read(hubBackupClientProvider).fetchStatus();
+        if (!mounted) return;
+        setState(() {
+          _overview = overview;
+          _statusTone = AppBadgeTone.success;
+          _statusMessage =
+              'Google Drive bağlantısı tamamlandı (${res.accountEmail ?? 'Bağlı'}).';
+        });
+      });
+    } finally {
+      _activeOAuthHandoff = null;
+      if (mounted) {
+        setState(() => _isConnectingOAuth = false);
+      }
+    }
+  }
+
+  Future<void> _cancelHubDriveConnect() async {
+    final active = _activeOAuthHandoff;
+    if (active != null) {
+      await active.cancel();
+      return;
+    }
+    await ref.read(hubBackupOAuthHandoffServiceProvider).cancel();
   }
 
   Future<void> _disconnectHubDrive() async {
@@ -440,6 +465,16 @@ class _HubCentralBackupCardState extends ConsumerState<HubCentralBackupCard> {
                   onPressed: _isBusy ? null : _connectHubDrive,
                   icon: const Icon(Icons.link_rounded),
                   label: const Text("Google Drive'a Bağlan"),
+                ),
+              ),
+            if (isDesktop && isOwner && _isConnectingOAuth)
+              SizedBox(
+                height: 48,
+                child: OutlinedButton.icon(
+                  key: const Key('hub_oauth_cancel_button'),
+                  onPressed: _cancelHubDriveConnect,
+                  icon: const Icon(Icons.cancel_outlined),
+                  label: const Text('Bağlantıyı İptal Et'),
                 ),
               ),
             SizedBox(

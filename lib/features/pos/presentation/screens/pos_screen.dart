@@ -24,7 +24,6 @@ import '../../pos_providers.dart';
 import '../widgets/desktop_pos_view.dart';
 import '../widgets/help_shortcuts_dialog.dart';
 import '../widgets/mobile_pos_view.dart';
-import '../widgets/payment_dialog.dart';
 import '../widgets/product_search_dialog.dart';
 import '../widgets/quantity_edit_dialog.dart';
 
@@ -47,6 +46,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   final HardwareBarcodeBuffer _hidBuffer = HardwareBarcodeBuffer();
   int _activeModalCount = 0;
   bool _isSubmittingBarcode = false;
+  bool _isCompletingPayment = false;
 
   static final Map<LogicalKeyboardKey, String> _digitKeyFallback = {
     LogicalKeyboardKey.digit0: '0',
@@ -348,35 +348,55 @@ class _PosScreenState extends ConsumerState<PosScreen> {
   }
 
   Future<void> _openPaymentDialog(PaymentMethod method) async {
-    if (!_isIdle) return;
+    if (!_isIdle || _isCompletingPayment) return;
     final cartState = ref.read(cartProvider);
     if (!cartState.canCheckout) return;
-    final showKeyboardHints =
-        ref.read(mmsUiProfileProvider).showKeyboardShortcuts;
 
-    await _showPosModal<PosCompletedSale>(
-      (_) => PaymentDialog(
-        totalCents: cartState.totalCents,
-        initialMethod: method,
-        showKeyboardHints: showKeyboardHints,
-        onConfirmSale:
-            ({
-              required paymentMethod,
-              cashReceivedCents,
-              required externalPosConfirmed,
-            }) async {
-              final notifier = ref.read(cartProvider.notifier);
-              final sale = await notifier.completeSale(
-                paymentMethod: paymentMethod,
-                cashReceivedCents: cashReceivedCents,
-                externalPosConfirmed: externalPosConfirmed,
-              );
-              final err = mounted ? ref.read(cartProvider).errorMessage : null;
-              return (sale: sale, errorMessage: err);
-            },
-      ),
-      barrierDismissible: false,
-    );
+    _isCompletingPayment = true;
+    _hidBuffer.reset();
+    try {
+      final isCash = method == PaymentMethod.cash;
+      final sale = await ref.read(cartProvider.notifier).completeSale(
+        paymentMethod: method,
+        cashReceivedCents: isCash ? cartState.totalCents : null,
+        externalPosConfirmed: !isCash,
+      );
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      if (sale != null) {
+        final methodLabel =
+            sale.paymentMethod == PaymentMethod.cash ? 'Nakit' : 'Kredi Kartı';
+        if (messenger != null) {
+          AppSnackbar.show(
+            context,
+            message:
+                'Satış tamamlandı ($methodLabel • ${Money.formatCents(sale.totalAmountCents)})',
+            tone: AppBadgeTone.success,
+          );
+        }
+      } else {
+        final err = ref.read(cartProvider).errorMessage;
+        if (err != null && messenger != null) {
+          AppSnackbar.show(
+            context,
+            message: err,
+            tone: AppBadgeTone.danger,
+          );
+        }
+      }
+    } catch (_) {
+      if (!mounted) return;
+      if (ScaffoldMessenger.maybeOf(context) != null) {
+        AppSnackbar.show(
+          context,
+          message: 'Satış tamamlanamadı. Lütfen tekrar deneyin.',
+          tone: AppBadgeTone.danger,
+        );
+      }
+    } finally {
+      _isCompletingPayment = false;
+      _refocusBarcodeIfIdle();
+    }
   }
 
   Future<void> _openHelpDialog() async {

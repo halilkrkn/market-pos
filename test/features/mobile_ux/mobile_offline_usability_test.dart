@@ -375,14 +375,8 @@ void main() {
 
         await tester.tap(find.byKey(const Key('cash_pay_button')));
         await tester.pumpAndSettle();
-        await tester.enterText(
-          find.byKey(const Key('cash_received_input')),
-          '20.00',
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('payment_confirm_button')));
-        await tester.pumpAndSettle();
 
+        expect(find.byKey(const Key('payment_dialog')), findsNothing);
         expect(find.textContaining('Satış çevrimdışı kaydedildi'), findsOneWidget);
         expect(find.text('Çevrimdışı • 1'), findsOneWidget);
 
