@@ -1091,6 +1091,12 @@ class _TrackedClientStorageRepository extends ClientStorageRepository {
       _service.runOperation(() => _delegate.clearStoredHubConnection());
 
   @override
+  Future<int> resetRetryBackoffForPendingOutbox(String deviceId) =>
+      _service.runOperation(
+        () => _delegate.resetRetryBackoffForPendingOutbox(deviceId),
+      );
+
+  @override
   Future<String?> getStoredRestoreEpoch(String deviceId) =>
       _service.runOperation(() => _delegate.getStoredRestoreEpoch(deviceId));
 

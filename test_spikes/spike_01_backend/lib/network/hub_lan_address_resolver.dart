@@ -464,6 +464,7 @@ class HubLanAddressResolver {
     final adapters = await inspector.inspectAdapters();
 
     // 1. Açık advertise_host yapılandırması varsa çift doğrulama (SAN + Yerel Canlı IP)
+    String? staleAdvertiseHost;
     if (advertiseHost != null && advertiseHost.trim().isNotEmpty) {
       final hostIp = advertiseHost.trim();
       if (isDisqualifiedIpv4(hostIp)) {
@@ -489,17 +490,14 @@ class HubLanAddressResolver {
           break;
         }
       }
-      if (localOwner == null) {
-        throw HubLanResolutionException(
-          'ERR_ADVERTISE_HOST_NOT_LOCAL',
-          'Yapılandırılan advertise_host ($hostIp) bu makinede aktif bir ağ arayüzüne atanmış değil.',
+      if (localOwner != null) {
+        return ResolvedHubLanAddress(
+          ipAddress: hostIp,
+          selectionSource: 'ADVERTISE_HOST',
+          adapterName: localOwner.friendlyName,
         );
       }
-      return ResolvedHubLanAddress(
-        ipAddress: hostIp,
-        selectionSource: 'ADVERTISE_HOST',
-        adapterName: localOwner.friendlyName,
-      );
+      staleAdvertiseHost = hostIp;
     }
 
     if (lanSanIps.isEmpty) {
@@ -533,15 +531,36 @@ class HubLanAddressResolver {
     }
 
     if (tier1Matches.isNotEmpty) {
-      return _pickUniqueOrGateway(
+      final resolved = _pickUniqueOrGateway(
         tier1Matches,
         source: 'AUTO_SAN_INTERSECTION_TIER1',
       );
+      if (staleAdvertiseHost != null) {
+        stderr.writeln(
+          '[WARN] Yapılandırılan advertise_host ($staleAdvertiseHost) aktif değil; '
+          'sertifika SAN listesiyle eşleşen aktif fiziksel LAN IP (${resolved.ipAddress}) fallback olarak seçildi.',
+        );
+      }
+      return resolved;
     }
     if (tier2Matches.isNotEmpty) {
-      return _pickUniqueOrGateway(
+      final resolved = _pickUniqueOrGateway(
         tier2Matches,
         source: 'AUTO_SAN_INTERSECTION_TIER2_VIRTUAL_SWITCH',
+      );
+      if (staleAdvertiseHost != null) {
+        stderr.writeln(
+          '[WARN] Yapılandırılan advertise_host ($staleAdvertiseHost) aktif değil; '
+          'sertifika SAN listesiyle eşleşen aktif sanal anahtar LAN IP (${resolved.ipAddress}) fallback olarak seçildi.',
+        );
+      }
+      return resolved;
+    }
+
+    if (staleAdvertiseHost != null) {
+      throw HubLanResolutionException(
+        'ERR_ADVERTISE_HOST_NOT_LOCAL',
+        'Yapılandırılan advertise_host ($staleAdvertiseHost) bu makinede aktif bir ağ arayüzüne atanmış değil.',
       );
     }
 

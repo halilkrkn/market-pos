@@ -9,8 +9,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:market_pos/core/network/api_client.dart';
+import 'package:market_pos/core/network/api_response.dart';
 import 'package:market_pos/core/storage/local_database_service.dart';
 import 'package:market_pos/features/diagnostics/application/system_status_notifier.dart';
+import 'package:market_pos/features/setup/domain/app_setup_config.dart';
+import 'package:market_pos/features/setup/setup_providers.dart';
 import 'package:market_pos/features/sync/application/hub_connection_notifier.dart';
 import 'package:market_pos/features/sync/domain/hub_connection_state.dart';
 import 'package:market_pos/features/sync/domain/hub_discovery_client.dart';
@@ -815,6 +818,261 @@ void main() {
         container.read(hubConnectionProvider).phase,
         HubConnectionPhase.offline,
       );
+    });
+
+    test('DHCP IP değişimi + TLS Pin: offline fazında bile rate-limited UDP keşfi çalışır, pin uyuşmayan adayı eler, doğrulanan yeni IPye geçer ve backofftaki Outbox kuyruğunu anında senkronize eder', () async {
+      final deadPort = await _reserveDeadLocalPort();
+      final oldUrl = 'https://127.0.0.1:$deadPort';
+      final rogueUrl = 'https://192.168.1.222:8945';
+      final newUrl = 'https://192.168.1.105:8945';
+
+      await localDb.repository.saveStoredHubConnection(
+        hubUrl: oldUrl,
+        hubId: 'MMS-HUB-01',
+        source: HubUrlSource.manual,
+        allowLoopback: true,
+      );
+
+      // Eski IP'de başarısız olup 50 sn nextRetryAt backoff'a girmiş bekleyen satış oluştur
+      await localDb.repository.createOfflineSale(
+        deviceId: 'POS-AND-01',
+        paymentMethod: 'CASH',
+        items: <CartItemInput>[CartItemInput.units('prod_su', 1)],
+      );
+      final pendingBefore = await (localDb.database.select(localDb.database.outboxOperations)
+            ..where((o) => o.deviceId.equals('POS-AND-01')))
+          .getSingle();
+      await localDb.repository.markOutboxRetry(
+        pendingBefore.operationId,
+        attemptCount: 2,
+        backoff: const Duration(seconds: 50),
+        error: 'SocketException: Old IP unreachable',
+      );
+
+      var clockNow = DateTime.utc(2026, 12, 11, 12, 0, 0);
+      var discoveryCalls = 0;
+      final probedHealthUrls = <String>[];
+
+      final stubDiscovery = _StubDiscoveryClient(() {
+        discoveryCalls++;
+        return const <DiscoveredHubCandidate>[
+          DiscoveredHubCandidate(
+            service: 'market_mms_hub',
+            protocolVersion: '1.0',
+            hubId: 'ROGUE-HUB',
+            httpPort: 8945,
+            responderIp: '192.168.1.222',
+            serverIps: <String>['192.168.1.222'],
+            scheme: 'https',
+          ),
+          DiscoveredHubCandidate(
+            service: 'market_mms_hub',
+            protocolVersion: '1.0',
+            hubId: 'MMS-HUB-01',
+            httpPort: 8945,
+            responderIp: '192.168.1.105',
+            serverIps: <String>['192.168.1.105'],
+            scheme: 'https',
+          ),
+        ];
+      });
+
+      final deadUrls = <String>{oldUrl};
+      final mockHttp = MockClient((request) async {
+        final origin = '${request.url.scheme}://${request.url.host}:${request.url.port}';
+        probedHealthUrls.add(origin);
+        if (deadUrls.contains(origin)) {
+          throw const SocketException('Connection timed out');
+        }
+        if (origin == rogueUrl) {
+          throw TlsPinMismatchException(
+            host: '192.168.1.222',
+            port: 8945,
+            presentedSha256: 'BB' * 32,
+          );
+        }
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'status': 'UP',
+            'service': 'MARKET_MMS_HUB',
+            'sqlite_version': 'masked',
+          }),
+          200,
+        );
+      });
+
+      final transport = _FifoRecordingSyncTransport(expectedHubUrl: newUrl);
+      final apiClient = MmsApiClient(
+        client: mockHttp,
+        allowLoopback: true,
+        deviceId: 'POS-AND-01',
+        deviceToken: 'tok_sync_test',
+      );
+
+      late final ProviderContainer container;
+      container = ProviderContainer(
+        overrides: [
+          localDatabaseServiceProvider.overrideWithValue(localDb),
+          hubAllowLoopbackPolicyProvider.overrideWithValue(true),
+          hubAutoDiscoveryLifecycleEnabledProvider.overrideWithValue(true),
+          initialSetupConfigProvider.overrideWithValue(
+            AppSetupConfig.initial(deviceId: 'POS-AND-01').copyWith(
+              tlsPinningEnabled: true,
+              pinnedCaSha256: 'AA' * 32,
+            ),
+          ),
+          hubDiscoveryClientProvider.overrideWithValue(stubDiscovery),
+          syncTransportProvider.overrideWithValue(transport),
+          apiClientProvider.overrideWithValue(apiClient),
+          hubConnectionProvider.overrideWith((ref) {
+            return HubConnectionNotifier(
+              repository: localDb.repository,
+              checkUrlHealth: apiClient.checkHealthForUrl,
+              discoveryClient: stubDiscovery,
+              deviceId: 'POS-AND-01',
+              allowLoopback: true,
+              enableAutoLifecycle: true,
+              reconnectCooldown: const Duration(seconds: 30),
+              reconnectInterval: const Duration(hours: 1),
+              now: () => clockNow,
+              initialState: HubConnectionState(
+                phase: HubConnectionPhase.offline,
+                activeHubUrl: oldUrl,
+                hubId: 'MMS-HUB-01',
+                source: HubUrlSource.manual,
+                isInitialized: true,
+              ),
+            );
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Başlangıç auto-lifecycle keşfinin tamamlanmasını ve ardından FIFO sync'i bekle
+      // (HubConnectionNotifier constructor force: true ile ilk denemeyi t=0'da başlatır)
+      final syncDone = Completer<void>();
+      final sub = container.listen<SyncCoordinatorState>(
+        backgroundSyncCoordinatorProvider,
+        (prev, next) {
+          if (!next.isSyncing &&
+              transport.salePosts.isNotEmpty &&
+              !syncDone.isCompleted) {
+            syncDone.complete();
+          }
+        },
+      );
+      addTearDown(sub.close);
+
+      await syncDone.future.timeout(const Duration(seconds: 5));
+
+      expect(discoveryCalls, 1);
+      expect(probedHealthUrls, containsAllInOrder(<String>[oldUrl, rogueUrl, newUrl]));
+      expect(container.read(hubConnectionProvider).activeHubUrl, newUrl);
+      expect(container.read(hubConnectionProvider).phase, HubConnectionPhase.connected);
+      expect(
+        transport.salePosts,
+        const <({String hubUrl, int clientSeq})>[
+          (hubUrl: 'https://192.168.1.105:8945', clientSeq: 1),
+        ],
+      );
+      expect((await localDb.getOutboxSummary(deviceId: 'POS-AND-01')).pending, 0);
+
+      // Yeni IP tekrar erişilemez olursa ve 30 sn dolmamışsa rate-limit UDP keşfini engeller
+      deadUrls.add(newUrl);
+      final notifier = container.read(hubConnectionProvider.notifier);
+      clockNow = clockNow.add(const Duration(seconds: 10));
+      notifier.reportTransportUnreachable(
+        failedUrl: newUrl,
+        errorMessage: 'SocketException',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(notifier.state.phase, HubConnectionPhase.offline);
+      expect(discoveryCalls, 1, reason: '30 sn cooldown dolmadan UDP keşfi tekrarlanmamalı');
+
+      // 30 sn cooldown dolduktan sonra offline fazındayken bile reportTransportUnreachable keşfi tetikler
+      clockNow = clockNow.add(const Duration(seconds: 25));
+      notifier.reportTransportUnreachable(
+        failedUrl: newUrl,
+        errorMessage: 'TimeoutException',
+      );
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (DateTime.now().isBefore(deadline) && discoveryCalls < 2) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(discoveryCalls, 2);
+    });
+
+    test('syncHealthObservation unreachable durumda auto-discovery tetikler, TLS_PIN_MISMATCH durumunda tetiklemez', () async {
+      var discoveryCalls = 0;
+      final discovery = _StubDiscoveryClient(() {
+        discoveryCalls++;
+        return const <DiscoveredHubCandidate>[];
+      });
+
+      final clockNow = DateTime.utc(2026, 12, 11, 12, 0, 0);
+      final notifier = HubConnectionNotifier(
+        repository: localDb.repository,
+        checkUrlHealth: (_) async => CentralHealthResponse.unreachable(errorMessage: 'Timeout'),
+        discoveryClient: discovery,
+        allowLoopback: true,
+        enableAutoLifecycle: true,
+        reconnectCooldown: const Duration(seconds: 30),
+        reconnectInterval: const Duration(hours: 1),
+        now: () => clockNow,
+        initialState: const HubConnectionState(
+          phase: HubConnectionPhase.connected,
+          activeHubUrl: 'https://192.168.1.101:8945',
+          isInitialized: true,
+        ),
+      );
+      addTearDown(notifier.dispose);
+
+      // Başlangıç constructor auto-lifecycle çalışmasını temizle
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final baselineCalls = discoveryCalls;
+
+      // 1. TLS_PIN_MISMATCH -> güvenlik kilidi, keşif tetiklenmez
+      final secNotifier = HubConnectionNotifier(
+        repository: localDb.repository,
+        checkUrlHealth: (_) async => CentralHealthResponse.unreachable(errorMessage: 'Timeout'),
+        discoveryClient: discovery,
+        allowLoopback: true,
+        enableAutoLifecycle: true,
+        reconnectCooldown: Duration.zero,
+        reconnectInterval: const Duration(hours: 1),
+        initialState: const HubConnectionState(
+          phase: HubConnectionPhase.connected,
+          activeHubUrl: 'https://192.168.1.101:8945',
+          isInitialized: true,
+        ),
+      );
+      addTearDown(secNotifier.dispose);
+      // Skip initial auto-check by waiting briefly
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final callsBeforeSec = discoveryCalls;
+
+      await secNotifier.syncHealthObservation(
+        url: 'https://192.168.1.101:8945',
+        health: CentralHealthResponse.tlsPinMismatch(
+          errorMessage: 'Pin mismatch',
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(discoveryCalls, callsBeforeSec);
+
+      // 2. Normal ağ kopması (OFFLINE) -> discovery tetiklenir
+      await secNotifier.syncHealthObservation(
+        url: 'https://192.168.1.101:8945',
+        health: CentralHealthResponse.unreachable(
+          errorMessage: 'SocketException',
+        ),
+      );
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (DateTime.now().isBefore(deadline) && discoveryCalls == callsBeforeSec) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(discoveryCalls, greaterThan(callsBeforeSec));
+      expect(baselineCalls, greaterThanOrEqualTo(1));
     });
   });
 }

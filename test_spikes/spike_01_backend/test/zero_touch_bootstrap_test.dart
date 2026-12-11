@@ -535,6 +535,15 @@ void main() {
           srvCrtFile.readAsBytesSync(),
         );
         expect(sanIps, contains('127.0.0.1'));
+        final nonLoopbackSanIps =
+            sanIps.where((ip) => ip != '127.0.0.1').toList();
+        if (nonLoopbackSanIps.isNotEmpty) {
+          final firstParts = nonLoopbackSanIps.first.split('.');
+          final prefix = '${firstParts[0]}.${firstParts[1]}.${firstParts[2]}';
+          expect(sanIps, contains('$prefix.2'));
+          expect(sanIps, contains('$prefix.254'));
+          expect(sanIps.length, greaterThanOrEqualTo(254));
+        }
 
         final secCtx = CertificateManager.createServerSecurityContext(
           certChainPath: srvCrtFile.path,
@@ -542,14 +551,15 @@ void main() {
         );
         expect(secCtx, isNotNull);
 
-        // hub_config.json tls.enabled = true olmalı
-        final hubCfg = jsonDecode(
-          File(p.join(dataRoot.path, 'config', 'hub_config.json'))
-              .readAsStringSync(),
-        ) as Map<String, dynamic>;
+        // hub_config.json tls.enabled = true olmalı ve sabit advertise_host yazılmamalı
+        final hubCfgFile = File(p.join(dataRoot.path, 'config', 'hub_config.json'));
+        final hubCfg = jsonDecode(hubCfgFile.readAsStringSync()) as Map<String, dynamic>;
         expect((hubCfg['tls'] as Map)['enabled'], isTrue);
+        expect(hubCfg.containsKey('advertise_host'), isFalse);
 
-        // Mevcut sertifikalar upgrade sırasında kesinlikle korunmalı
+        // Mevcut sertifikalar upgrade sırasında kesinlikle korunmalı; eski stale advertise_host temizlenmeli
+        hubCfg['advertise_host'] = '192.168.1.199';
+        hubCfgFile.writeAsStringSync(jsonEncode(hubCfg));
         final caHashBefore = sha256File(caFile);
         final srvCrtHashBefore = sha256File(srvCrtFile);
         final srvKeyHashBefore = sha256File(srvKeyFile);
@@ -579,6 +589,9 @@ void main() {
         expect(sha256File(caFile), equals(caHashBefore));
         expect(sha256File(srvCrtFile), equals(srvCrtHashBefore));
         expect(sha256File(srvKeyFile), equals(srvKeyHashBefore));
+        final hubCfgAfterUpgrade =
+            jsonDecode(hubCfgFile.readAsStringSync()) as Map<String, dynamic>;
+        expect(hubCfgAfterUpgrade.containsKey('advertise_host'), isFalse);
       });
     }
   });

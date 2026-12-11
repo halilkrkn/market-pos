@@ -165,8 +165,8 @@ class HubConnectionNotifier extends StateNotifier<HubConnectionState> {
     this.configuredHubUrl,
     this.desktopFallbackUrl,
     this.enableAutoLifecycle = false,
-    this.reconnectInterval = const Duration(seconds: 25),
-    this.reconnectCooldown = const Duration(seconds: 10),
+    this.reconnectInterval = const Duration(seconds: 35),
+    this.reconnectCooldown = const Duration(seconds: 30),
     DateTime Function()? now,
   })  : allowLoopback = HubConnectionBootstrapper.defaultAllowLoopbackForPlatform(
           allowLoopback: allowLoopback,
@@ -207,8 +207,9 @@ class HubConnectionNotifier extends StateNotifier<HubConnectionState> {
   }
 
   /// Dış taşıma katmanı (ör. [BackgroundSyncCoordinator]) mevcut aktif URL'de
-  /// ağ/zaman aşımı hatası gözlediğinde, cihaz hâlâ `connected` görünüyorsa
-  /// fazı `offline`a çeker ve yaşam döngüsü aktifse otomatik yeniden keşfi tetikler.
+  /// ağ/zaman aşımı hatası gözlediğinde, cihaz hâlâ `connected` veya `offline`
+  /// fazındaysa durumu `offline` olarak işler ve yaşam döngüsü aktifse
+  /// hız sınırlı (`reconnectCooldown`) otomatik UDP yeniden keşfi tetikler.
   ///
   /// Eski bir URL'den gelen bayat hatalar yok sayılır.
   void reportTransportUnreachable({
@@ -227,7 +228,8 @@ class HubConnectionNotifier extends StateNotifier<HubConnectionState> {
     if (currentUrl == null || observedUrl == null || currentUrl != observedUrl) {
       return;
     }
-    if (state.phase != HubConnectionPhase.connected) {
+    if (state.phase != HubConnectionPhase.connected &&
+        state.phase != HubConnectionPhase.offline) {
       return;
     }
 
@@ -462,6 +464,13 @@ class HubConnectionNotifier extends StateNotifier<HubConnectionState> {
       isBusy: false,
       errorMessage: health.errorMessage,
     );
+
+    final isSecurityOrMaintenanceHold = health.status == 'DRAINING' ||
+        health.status == 'TLS_PIN_MISMATCH' ||
+        health.status == 'TLS_CERT_ERROR';
+    if (enableAutoLifecycle && !isSecurityOrMaintenanceHold) {
+      unawaited(ensureConnectedOrDiscover());
+    }
   }
 
   /// Kalıcı Hub yapılandırmasını temizler ve durumu [nextPhase] aşamasına çeker.

@@ -304,18 +304,21 @@ final backgroundSyncCoordinatorProvider =
           return;
         }
 
-        final urlChangedOrRecoveredWhileInitialized =
-            previous != null &&
+        final urlChanged = previous != null &&
             previous.isInitialized &&
             next.isInitialized &&
-            (previous.activeHubUrl != next.activeHubUrl ||
-                ((previous.phase == HubConnectionPhase.offline ||
-                        previous.phase == HubConnectionPhase.needsDiscovery ||
-                        previous.phase == HubConnectionPhase.discovering) &&
-                    next.phase == HubConnectionPhase.connected));
-        if (urlChangedOrRecoveredWhileInitialized) {
-          coordinator.triggerSync(
+            previous.activeHubUrl != next.activeHubUrl;
+        final recoveredFromOffline = previous != null &&
+            previous.isInitialized &&
+            next.isInitialized &&
+            (previous.phase == HubConnectionPhase.offline ||
+                previous.phase == HubConnectionPhase.needsDiscovery ||
+                previous.phase == HubConnectionPhase.discovering) &&
+            next.phase == HubConnectionPhase.connected;
+        if (urlChanged || recoveredFromOffline) {
+          coordinator.triggerReconnectSync(
             reason: SyncTriggerReason.connectivityRestored,
+            clearRetryBackoff: true,
           );
         }
       });

@@ -28,6 +28,9 @@ class SyncBatchResult {
   /// `OV-03`: Geri yükleme uzlaştırması ile yeniden kuyruğa alınan `SYNCED` işlem sayısı.
   final int postRestoreRequeuedCount;
 
+  /// En küçük sıradaki kayıt `nextRetryAt` beklemesinde olduğu için ağ isteği atılmadan duruldu.
+  final bool deferredByBackoff;
+
   const SyncBatchResult({
     required this.syncedCount,
     required this.retriedCount,
@@ -38,6 +41,7 @@ class SyncBatchResult {
     this.tlsCertError = false,
     this.postRestoreHistoryMissing = false,
     this.postRestoreRequeuedCount = 0,
+    this.deferredByBackoff = false,
   });
 
   bool get isCleanSuccess =>
@@ -122,6 +126,7 @@ class ClientSyncService {
     var failed = 0;
     var pinMismatch = false;
     var certError = false;
+    var deferredByBackoff = false;
     String? stopError;
 
     for (var i = 0; i < maxBatch; i++) {
@@ -151,6 +156,7 @@ class ClientSyncService {
       if (oldestUnsynced.nextRetryAt != null && oldestUnsynced.nextRetryAt!.isAfter(effectiveNow)) {
         // En küçük sıra henüz retry beklemesinde, sıra atlayamayız! (Deterministic FIFO)
         stopError = 'client_seq ${oldestUnsynced.clientSeq} için retry bekleme süresi henüz dolmadı.';
+        deferredByBackoff = true;
         retried++;
         break;
       }
@@ -337,6 +343,7 @@ class ClientSyncService {
       tlsCertError: certError,
       postRestoreHistoryMissing: false,
       postRestoreRequeuedCount: reconcileOutcome.requeuedCount,
+      deferredByBackoff: deferredByBackoff,
     );
   }
 

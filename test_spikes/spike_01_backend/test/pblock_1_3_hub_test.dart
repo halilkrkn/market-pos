@@ -32,6 +32,14 @@ class _FakeInspector implements NetworkAdapterInspector {
   }
 }
 
+class _FakeInspectorCallback implements NetworkAdapterInspector {
+  final List<LanInterfaceCandidate> Function() provider;
+  _FakeInspectorCallback(this.provider);
+
+  @override
+  Future<List<LanInterfaceCandidate>> inspectAdapters() async => provider();
+}
+
 Uint8List _tlv(int tag, List<int> content) {
   final len = content.length;
   final out = <int>[tag];
@@ -533,6 +541,91 @@ void main() {
           advertiseHost: '192.168.1.99',
         ),
         throwsA(isA<HubLanResolutionException>().having((e) => e.code, 'code', 'ERR_ADVERTISE_HOST_NOT_LOCAL')),
+      );
+    });
+
+    test('DHCP /24 SAN: advertiseHost null iken ve eski advertiseHost düşmüşken yeni aktif fiziksel LAN IP otomatik çözülür', () async {
+      final subnet24San = <String>{
+        '127.0.0.1',
+        for (var i = 2; i <= 254; i++) '192.168.1.$i',
+      };
+
+      var activeLanIp = '192.168.1.101';
+      final dynamicInspector = _FakeInspectorCallback(() => [
+            const LanInterfaceCandidate(
+              adapterName: 'loopback',
+              friendlyName: 'Loopback Pseudo-Interface 1',
+              description: 'Software Loopback',
+              ifIndex: 1,
+              luid: 100,
+              ifType: 24,
+              operStatus: 1,
+              hardwareInterface: false,
+              ipv4Addresses: [UnicastIpv4Entry(ip: '127.0.0.1')],
+            ),
+            const LanInterfaceCandidate(
+              adapterName: 'vbox',
+              friendlyName: 'VirtualBox Host-Only Ethernet Adapter',
+              description: 'Oracle VirtualBox',
+              ifIndex: 2,
+              luid: 101,
+              ifType: 6,
+              operStatus: 1,
+              hardwareInterface: false,
+              ipv4Addresses: [UnicastIpv4Entry(ip: '192.168.56.1')],
+            ),
+            LanInterfaceCandidate(
+              adapterName: 'eth0',
+              friendlyName: 'Ethernet',
+              description: 'Realtek PCIe GbE Family Controller',
+              ifIndex: 5,
+              luid: 104,
+              ifType: 6,
+              operStatus: 1,
+              hardwareInterface: true,
+              hasGateway: true,
+              ipv4Addresses: [UnicastIpv4Entry(ip: activeLanIp, dadState: 4)],
+            ),
+          ]);
+
+      final resolver = HubLanAddressResolver(inspector: dynamicInspector);
+
+      // 1. advertiseHost null iken ilk IP (.101)
+      final first = await resolver.resolve(serverCertSanIpv4s: subnet24San);
+      expect(first.ipAddress, '192.168.1.101');
+      expect(first.selectionSource, 'AUTO_SAN_INTERSECTION_TIER1');
+
+      // 2. DHCP ile IP .108'e değişince advertiseHost null iken otomatik .108 dönmeli
+      activeLanIp = '192.168.1.108';
+      final afterDhcp = await resolver.resolve(serverCertSanIpv4s: subnet24San);
+      expect(afterDhcp.ipAddress, '192.168.1.108');
+      expect(afterDhcp.selectionSource, 'AUTO_SAN_INTERSECTION_TIER1');
+
+      // 3. Eski hub_config.json içinde stale advertise_host (.101) kalmışsa bile
+      // /24 SAN içinde aktif fiziksel NIC (.108) varsa güvenli fallback ile .108 dönmeli
+      final fallbackRes = await resolver.resolve(
+        serverCertSanIpv4s: subnet24San,
+        advertiseHost: '192.168.1.101',
+      );
+      expect(fallbackRes.ipAddress, '192.168.1.108');
+      expect(fallbackRes.selectionSource, 'AUTO_SAN_INTERSECTION_TIER1');
+
+      // 4. Güvenlik sınırları korunur: geçersiz/loopback advertise_host reddedilir
+      await expectLater(
+        () => resolver.resolve(
+          serverCertSanIpv4s: subnet24San,
+          advertiseHost: '127.0.0.1',
+        ),
+        throwsA(isA<HubLanResolutionException>().having((e) => e.code, 'code', 'ERR_ADVERTISE_HOST_NOT_LOCAL')),
+      );
+
+      // 5. Güvenlik sınırları korunur: SAN dışı advertise_host reddedilir
+      await expectLater(
+        () => resolver.resolve(
+          serverCertSanIpv4s: subnet24San,
+          advertiseHost: '10.0.0.50',
+        ),
+        throwsA(isA<HubLanResolutionException>().having((e) => e.code, 'code', 'ERR_ADVERTISE_HOST_SAN_MISMATCH')),
       );
     });
 

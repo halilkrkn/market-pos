@@ -1410,6 +1410,17 @@ class ClientStorageRepository {
     );
   }
 
+  /// Hub IP adresi yenilendiğinde veya bağlantı geri geldiğinde, eski adresten
+  /// kalan `RETRY` bekleme süresini (`nextRetryAt`) temizler (FIFO sıra ve `FAILED_PERMANENT` korunur).
+  Future<int> resetRetryBackoffForPendingOutbox(String deviceId) {
+    return (db.update(db.outboxOperations)
+          ..where((o) =>
+              o.deviceId.equals(deviceId) &
+              o.status.equals('RETRY') &
+              o.nextRetryAt.isNotNull()))
+        .write(const OutboxOperationsCompanion(nextRetryAt: Value(null)));
+  }
+
   /// Outbox operasyonunu kalıcı hata (400 / 409 mismatch) durumunda FAILED_PERMANENT işaretler
   Future<void> markOutboxPermanentFail(
     String operationId, {

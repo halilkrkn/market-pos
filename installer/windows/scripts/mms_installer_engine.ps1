@@ -3459,7 +3459,22 @@ function Invoke-GenerateLocalTlsWithOpenSsl {
         $sanItems = New-Object System.Collections.Generic.List[string]
         $sanItems.Add("IP:127.0.0.1")
         if (-not [string]::IsNullOrWhiteSpace($LanIp)) {
-            $sanItems.Add("IP:$LanIp")
+            $trimmedLanIp = $LanIp.Trim()
+            $parsedLan = $null
+            if ([System.Net.IPAddress]::TryParse($trimmedLanIp, [ref]$parsedLan) -and
+                $parsedLan.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork) {
+                $ipBytes = $parsedLan.GetAddressBytes()
+                $subnetPrefix = "$($ipBytes[0]).$($ipBytes[1]).$($ipBytes[2])"
+                if ($ipBytes[3] -eq 1) {
+                    $sanItems.Add("IP:$trimmedLanIp")
+                }
+                for ($hostOctet = 2; $hostOctet -le 254; $hostOctet++) {
+                    $sanItems.Add("IP:$subnetPrefix.$hostOctet")
+                }
+            }
+            else {
+                $sanItems.Add("IP:$trimmedLanIp")
+            }
         }
         $sanItems.Add("DNS:localhost")
         $extContent = @(
@@ -3653,7 +3668,23 @@ public static class MmsLocalTlsCertGenerator
                     IPAddress parsedLan;
                     if (IPAddress.TryParse(lanIp.Trim(), out parsedLan))
                     {
-                        sanBuilder.AddIpAddress(parsedLan);
+                        byte[] ipBytes = parsedLan.GetAddressBytes();
+                        if (parsedLan.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && ipBytes.Length == 4)
+                        {
+                            if (ipBytes[3] == 1)
+                            {
+                                sanBuilder.AddIpAddress(parsedLan);
+                            }
+                            for (int hostOctet = 2; hostOctet <= 254; hostOctet++)
+                            {
+                                byte[] candidateBytes = new byte[] { ipBytes[0], ipBytes[1], ipBytes[2], (byte)hostOctet };
+                                sanBuilder.AddIpAddress(new IPAddress(candidateBytes));
+                            }
+                        }
+                        else
+                        {
+                            sanBuilder.AddIpAddress(parsedLan);
+                        }
                     }
                 }
                 sanBuilder.AddDnsName("localhost");
@@ -3704,7 +3735,7 @@ function Invoke-GenerateLocalTlsWithDotNet {
 function Update-HubConfigAfterTlsProvision {
     param(
         [string]$ConfigPath,
-        [string]$LanIp
+        [string]$LanIp = ""
     )
 
     if (-not (Test-Path -LiteralPath $ConfigPath)) {
@@ -3719,8 +3750,8 @@ function Update-HubConfigAfterTlsProvision {
         ca_cert = "../certs/ca.crt"
     }
     $cfgObj | Add-Member -NotePropertyName "tls" -NotePropertyValue ([pscustomobject]$tlsObj) -Force
-    if (-not [string]::IsNullOrWhiteSpace($LanIp)) {
-        $cfgObj | Add-Member -NotePropertyName "advertise_host" -NotePropertyValue $LanIp -Force
+    if ($cfgObj.PSObject.Properties["advertise_host"]) {
+        $cfgObj.PSObject.Properties.Remove("advertise_host")
     }
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($ConfigPath, ($cfgObj | ConvertTo-Json -Depth 8), $utf8NoBom)
@@ -3750,17 +3781,41 @@ function Ensure-LocalHubTlsCertificates {
 
     if ($alreadyPresent) {
         $currentLanIp = Resolve-PrimaryPhysicalLanIpv4
-        $sanMatchesLanIp = $true
+        $sanMatchesSubnet = $true
         if (-not [string]::IsNullOrWhiteSpace($currentLanIp)) {
-            $sanMatchesLanIp = $false
+            $sanMatchesSubnet = $false
+            $trimmedCurrentLan = $currentLanIp.Trim()
+            $parsedCurrentLan = $null
+            $requiredSanIps = New-Object System.Collections.Generic.List[string]
+            $requiredSanIps.Add($trimmedCurrentLan)
+            if ([System.Net.IPAddress]::TryParse($trimmedCurrentLan, [ref]$parsedCurrentLan) -and
+                $parsedCurrentLan.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork) {
+                $curBytes = $parsedCurrentLan.GetAddressBytes()
+                $curPrefix = "$($curBytes[0]).$($curBytes[1]).$($curBytes[2])"
+                $firstHostIp = "$curPrefix.2"
+                $lastHostIp = "$curPrefix.254"
+                if (-not $requiredSanIps.Contains($firstHostIp)) {
+                    $requiredSanIps.Add($firstHostIp)
+                }
+                if (-not $requiredSanIps.Contains($lastHostIp)) {
+                    $requiredSanIps.Add($lastHostIp)
+                }
+            }
             try {
                 $existingSrvCert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($srvCrtPath)
                 try {
                     foreach ($ext in $existingSrvCert.Extensions) {
                         if ($ext.Oid -and $ext.Oid.Value -eq "2.5.29.17") {
                             $sanText = $ext.Format($false)
-                            if ($sanText -match ("(?<![0-9\.])" + [regex]::Escape($currentLanIp) + "(?![0-9\.])")) {
-                                $sanMatchesLanIp = $true
+                            $allRequiredFound = $true
+                            foreach ($reqIp in $requiredSanIps) {
+                                if ($sanText -notmatch ("(?<![0-9\.])" + [regex]::Escape($reqIp) + "(?![0-9\.])")) {
+                                    $allRequiredFound = $false
+                                    break
+                                }
+                            }
+                            if ($allRequiredFound) {
+                                $sanMatchesSubnet = $true
                                 break
                             }
                         }
@@ -3771,13 +3826,11 @@ function Ensure-LocalHubTlsCertificates {
                 }
             }
             catch {
-                $sanMatchesLanIp = $false
+                $sanMatchesSubnet = $false
             }
         }
-        if ($sanMatchesLanIp) {
-            if (-not [string]::IsNullOrWhiteSpace($currentLanIp)) {
-                Update-HubConfigAfterTlsProvision -ConfigPath $ConfigPath -LanIp $currentLanIp
-            }
+        if ($sanMatchesSubnet) {
+            Update-HubConfigAfterTlsProvision -ConfigPath $ConfigPath
             return $true
         }
     }

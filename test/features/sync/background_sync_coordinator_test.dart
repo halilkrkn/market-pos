@@ -1856,6 +1856,53 @@ void main() {
       expect(unreachableEvents, hasLength(1));
       expect(unreachableEvents.single.url, testHubUrl);
     });
+
+    test('33. deferredByBackoff sahte unreachable bildirmez ve clearRetryBackoff: true bekleyen RETRY kuyruğunu hemen boşaltır', () async {
+      await localDb.repository.createOfflineSale(
+        deviceId: testDeviceId,
+        paymentMethod: 'CASH',
+        items: [CartItemInput.units('prod_su', 1)],
+      );
+      final pending = await (localDb.database.select(localDb.database.outboxOperations)
+            ..where((o) => o.deviceId.equals(testDeviceId)))
+          .getSingle();
+      await localDb.repository.markOutboxRetry(
+        pending.operationId,
+        attemptCount: 1,
+        backoff: const Duration(seconds: 45),
+        error: 'Old IP SocketException',
+      );
+
+      final unreachableEvents = <String>[];
+      final coordinator = BackgroundSyncCoordinator(
+        repository: localDb.repository,
+        transport: transport,
+        deviceId: testDeviceId,
+        readDeviceToken: () => testValidToken,
+        hubUrl: testHubUrl,
+        autoStartTimer: false,
+        enableLifecycleListener: false,
+        onHubNetworkUnreachable: (url, _) => unreachableEvents.add(url),
+      );
+      addTearDown(coordinator.dispose);
+
+      // 1. Normal triggerSync: nextRetryAt gelecekte ve downlink sağlıklı -> unreachable tetiklenmez
+      final deferredRes = await coordinator.triggerSync(reason: SyncTriggerReason.manual);
+      expect(deferredRes?.deferredByBackoff, isTrue);
+      expect(deferredRes?.syncedCount, 0);
+      expect(unreachableEvents, isEmpty);
+      expect(transport.callCount, 0);
+
+      // 2. triggerReconnectSync(clearRetryBackoff: true) -> backoff temizlenir ve anında senkronize olur
+      final flushedRes = await coordinator.triggerReconnectSync(
+        reason: SyncTriggerReason.connectivityRestored,
+        clearRetryBackoff: true,
+      );
+      expect(flushedRes?.syncedCount, 1);
+      expect(flushedRes?.deferredByBackoff, isFalse);
+      expect(transport.callCount, 1);
+      expect((await localDb.getOutboxSummary(deviceId: testDeviceId)).pending, 0);
+    });
   });
 }
 

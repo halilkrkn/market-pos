@@ -63,6 +63,7 @@ class BackgroundSyncCoordinator extends StateNotifier<SyncCoordinatorState> {
   Future<SyncBatchResult?>? _activeSyncFuture;
   bool _trailingSyncRequested = false;
   SyncTriggerReason? _trailingReason;
+  bool _trailingClearRetryBackoff = false;
   Completer<SyncBatchResult?>? _trailingCompleter;
 
   Timer? _periodicTimer;
@@ -169,15 +170,33 @@ class BackgroundSyncCoordinator extends StateNotifier<SyncCoordinatorState> {
     _trailingCompleter = null;
     _trailingSyncRequested = false;
     _trailingReason = null;
+    _trailingClearRetryBackoff = false;
   }
 
   /// Manuel anında senkronizasyon kısayolu.
   Future<SyncBatchResult?> syncNow() =>
       triggerSync(reason: SyncTriggerReason.manual);
 
+  /// Hub IP adresi yenilendiğinde veya bağlantı kurtarıldığında eski `RETRY`
+  /// bekleme süresini temizleyerek bekleyen kuyruğu hemen senkronize eder.
+  Future<SyncBatchResult?> triggerReconnectSync({
+    SyncTriggerReason reason = SyncTriggerReason.connectivityRestored,
+    bool clearRetryBackoff = true,
+  }) =>
+      _triggerSyncInternal(
+        reason: reason,
+        clearRetryBackoff: clearRetryBackoff,
+      );
+
   /// Senkronizasyonu belirtilen tetikleyici nedeni ile başlatır veya devam eden işleme eklemler (Coalescing).
   Future<SyncBatchResult?> triggerSync({
     SyncTriggerReason reason = SyncTriggerReason.manual,
+  }) =>
+      _triggerSyncInternal(reason: reason, clearRetryBackoff: false);
+
+  Future<SyncBatchResult?> _triggerSyncInternal({
+    required SyncTriggerReason reason,
+    required bool clearRetryBackoff,
   }) {
     if (_isDisposed) {
       return Future.value(null);
@@ -256,6 +275,9 @@ class BackgroundSyncCoordinator extends StateNotifier<SyncCoordinatorState> {
     // 2. Single-Flight Coalescing: Zaten yürütülmekte olan aktif bir senkronizasyon var mı?
     if (_activeSyncFuture != null) {
       _trailingSyncRequested = true;
+      if (clearRetryBackoff) {
+        _trailingClearRetryBackoff = true;
+      }
 
       // Öncelikli neden ataması (Satış ve bağlantı kurtarma önceliklidir)
       if (_trailingReason == null ||
@@ -277,7 +299,12 @@ class BackgroundSyncCoordinator extends StateNotifier<SyncCoordinatorState> {
     _activeSyncFuture = syncFuture;
 
     unawaited(
-      _executeSyncCycle(token, reason, completer).catchError((
+      _executeSyncCycle(
+        token,
+        reason,
+        completer,
+        clearRetryBackoff: clearRetryBackoff,
+      ).catchError((
         Object error,
         StackTrace stack,
       ) {
@@ -324,6 +351,7 @@ class BackgroundSyncCoordinator extends StateNotifier<SyncCoordinatorState> {
     SyncTriggerReason currentReason,
     Completer<SyncBatchResult?> currentCompleter, {
     int consecutiveDrainCount = 0,
+    bool clearRetryBackoff = false,
   }) async {
     SyncBatchResult? result;
 
@@ -386,6 +414,9 @@ class BackgroundSyncCoordinator extends StateNotifier<SyncCoordinatorState> {
             );
           }
 
+          if (clearRetryBackoff) {
+            await repository.resetRetryBackoffForPendingOutbox(deviceId);
+          }
           result = await service.syncPendingOutbox();
 
           // Faz 7A: Downlink hataları sessizce yutulmaz; durumda raporlanır.
@@ -630,12 +661,15 @@ class BackgroundSyncCoordinator extends StateNotifier<SyncCoordinatorState> {
 
       // 2. Callback izolasyonu: onSyncCompleted hatası veya gecikmesi coordinator'ı kilitlememelidir
       _dispatchSyncCompletedCallback(result);
+      final bool uplinkNetworkFailed =
+          result != null && result.retriedCount > 0 && !result.deferredByBackoff;
       if (attemptedHubUrl != null &&
           !isSecurityHold &&
           !isAuthHold &&
           !isDownlinkAuthError &&
           newStatus != SyncCoordinatorStatus.permanentError &&
-          (newStatus == SyncCoordinatorStatus.networkError ||
+          (executionError != null ||
+              uplinkNetworkFailed ||
               isDownlinkNetworkError)) {
         _dispatchHubUnreachableCallback(
           attemptedHubUrl,
@@ -676,7 +710,9 @@ class BackgroundSyncCoordinator extends StateNotifier<SyncCoordinatorState> {
         }
 
         final nextReason = _trailingReason ?? SyncTriggerReason.manual;
+        final nextClearRetryBackoff = _trailingClearRetryBackoff;
         _trailingReason = null;
+        _trailingClearRetryBackoff = false;
         final nextCompleter =
             _trailingCompleter ?? Completer<SyncBatchResult?>();
         _trailingCompleter = null;
@@ -684,7 +720,12 @@ class BackgroundSyncCoordinator extends StateNotifier<SyncCoordinatorState> {
         _activeSyncFuture = nextCompleter.future;
 
         try {
-          await _executeSyncCycle(currentToken, nextReason, nextCompleter);
+          await _executeSyncCycle(
+            currentToken,
+            nextReason,
+            nextCompleter,
+            clearRetryBackoff: nextClearRetryBackoff,
+          );
         } finally {
           if (!nextCompleter.isCompleted) {
             nextCompleter.complete(null);
