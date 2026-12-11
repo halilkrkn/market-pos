@@ -202,12 +202,12 @@ $androidSha  MarketMMS-1.0.4-b5-android-TEST_ONLY.apk
         AppUpdateAvailability.updateAvailable,
       );
 
-      // 3. Varsayılan AppUpdateChecker() AppConstants (1.0.17 + build 17) ile v1.0.17-b18 -> upToDate
+      // 3. Varsayılan AppUpdateChecker() AppConstants (1.0.18 + build 17) ile v1.0.18-b19 -> upToDate
       final defaultAppChecker = AppUpdateChecker(
         client: MockClient((request) async {
           if (request.url.path.endsWith('/releases')) {
             return http.Response(
-              buildReleasesJson(tagName: 'v1.0.17-b18'),
+              buildReleasesJson(tagName: 'v1.0.18-b19'),
               200,
               headers: utf8JsonHeaders,
             );
@@ -215,8 +215,8 @@ $androidSha  MarketMMS-1.0.4-b5-android-TEST_ONLY.apk
           return http.Response(validShaSums, 200);
         }),
       );
-      expect(AppConstants.appVersion, '1.0.17');
-      expect(AppConstants.appBuildNumber, 18);
+      expect(AppConstants.appVersion, '1.0.18');
+      expect(AppConstants.appBuildNumber, 19);
       expect(
         (await defaultAppChecker.checkGitHubRelease(platform: TargetPlatform.windows))
             .availability,
