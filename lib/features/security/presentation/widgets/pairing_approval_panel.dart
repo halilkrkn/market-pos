@@ -425,10 +425,7 @@ class _PairingApprovalPanelState extends ConsumerState<PairingApprovalPanel> {
                           ? null
                           : () => _run((c, s) async {
                               final hadActiveSession = _session != null;
-                              await c.approve(
-                                sessionId: r.sessionId,
-                                adminSecret: s,
-                              );
+                              await c.approve(sessionId: r.sessionId, adminSecret: s, allowRePair: true);
                               if (hadActiveSession ||
                                   _session?.sessionId == r.sessionId) {
                                 _stopPolling();

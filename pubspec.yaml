@@ -2,7 +2,7 @@ name: market_pos
 description: "Market Management System (MMS) - Windows Client Application"
 publish_to: 'none'
 
-version: 1.0.16+17
+version: 1.0.17+18
 
 environment:
   sdk: ^3.13.7

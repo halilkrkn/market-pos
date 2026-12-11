@@ -23,7 +23,7 @@ class AppUpdateChecker {
     caseSensitive: false,
   );
   static final RegExp _androidApkPattern = RegExp(
-    r'^MarketMMS-.*-android.*\.apk$',
+    r'^MarketMMS-.*android.*\.apk$',
     caseSensitive: false,
   );
   static final RegExp _shaLinePattern = RegExp(
