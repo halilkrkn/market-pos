@@ -95,4 +95,16 @@ void main() {
     await session.handleRaw('8691111111116');
     expect(handled, ['8691111111116']);
   });
+
+  test('ScanFeedback.notFound barkod bilgisini korur', () async {
+    final session = buildSession(
+      onBarcode: (b) async => ScanFeedback.notFound(
+        'Ürün bulunamadı: $b',
+        barcode: b,
+      ),
+    );
+    final feedback = await session.handleRaw('8699999999994');
+    expect(feedback?.kind, ScanFeedbackKind.notFound);
+    expect(feedback?.barcode, '8699999999994');
+  });
 }

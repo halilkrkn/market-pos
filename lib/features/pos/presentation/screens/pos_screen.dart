@@ -232,12 +232,34 @@ class _PosScreenState extends ConsumerState<PosScreen> {
 
   Future<void> _submitScannedBarcode(String raw) async {
     if (!_isIdle || _isSubmittingBarcode) return;
+    if (ref.read(cartProvider).isProductAdditionBlocked) return;
     _isSubmittingBarcode = true;
     try {
       await ref.read(cartProvider.notifier).scanBarcode(raw);
+      if (!mounted) return;
+      final blockedBarcode =
+          ref.read(cartProvider).unacknowledgedNotFoundBarcode;
+      if (blockedBarcode != null) {
+        await _showNotFoundBarcodeWarningDialog(blockedBarcode);
+      }
     } finally {
       _isSubmittingBarcode = false;
       _refocusBarcodeIfIdle();
+    }
+  }
+
+  Future<void> _showNotFoundBarcodeWarningDialog(String barcode) async {
+    final action = await _showPosModal<NotFoundBarcodeDialogAction>(
+      (_) => NotFoundBarcodeDialog(
+        barcode: barcode,
+        showProductSearchAction: true,
+      ),
+      barrierDismissible: false,
+    );
+    if (!mounted) return;
+    ref.read(cartProvider.notifier).acknowledgeNotFoundBarcode();
+    if (action == NotFoundBarcodeDialogAction.openProductSearch) {
+      await _openProductSearchDialog();
     }
   }
 
@@ -420,6 +442,11 @@ class _PosScreenState extends ConsumerState<PosScreen> {
         title: 'Kasada Barkod Tara',
         subtitle: 'Ürünleri sırayla çerçeveye hizalayın; bitince "Taramayı Bitir"',
         onBarcode: _addCameraBarcodeToCart,
+        onNotFoundAcknowledged: () {
+          if (mounted) {
+            ref.read(cartProvider.notifier).acknowledgeNotFoundBarcode();
+          }
+        },
       );
     } finally {
       _activeModalCount--;
@@ -430,6 +457,12 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     }
 
     if (!mounted) return;
+    final pendingBlockedBarcode =
+        ref.read(cartProvider).unacknowledgedNotFoundBarcode;
+    if (pendingBlockedBarcode != null) {
+      await _showNotFoundBarcodeWarningDialog(pendingBlockedBarcode);
+      if (!mounted) return;
+    }
     switch (scanResult.status) {
       case CameraScanStatus.scanned:
         if (scanResult.barcode != null) {
@@ -466,9 +499,15 @@ class _PosScreenState extends ConsumerState<PosScreen> {
       );
     }
     final message = cart.errorMessage ?? 'Barkod sepete eklenemedi.';
-    return message.contains('bulunamadı')
-        ? ScanFeedback.notFound('Ürün bulunamadı: $barcode')
-        : ScanFeedback.error(message);
+    if (cart.unacknowledgedNotFoundBarcode != null ||
+        message.contains('bulunamadı')) {
+      final notFoundCode = cart.unacknowledgedNotFoundBarcode ?? barcode;
+      return ScanFeedback.notFound(
+        'Ürün bulunamadı: $notFoundCode',
+        barcode: notFoundCode,
+      );
+    }
+    return ScanFeedback.error(message);
   }
 
   void _handleEscapeWhenIdle() {

@@ -160,11 +160,16 @@ void main() {
       expect(notifier.state.items.single.quantityMilli, equals(2000));
       expect(notifier.state.totalCents, equals(2500));
 
-      // Bilinmeyen barkod (OD-03)
+      // Bilinmeyen barkod (OD-03) -> uyarı onaylanana kadar kilitlenir
       final unknownOk = await notifier.scanBarcode('8699999999999');
       expect(unknownOk, isFalse);
       expect(notifier.state.errorMessage, contains('Master Hub'));
+      expect(notifier.state.isProductAdditionBlocked, isTrue);
       expect(notifier.state.items.length, equals(1));
+
+      // Uyarı onaylanınca sonraki barkod sorgulanabilir
+      notifier.acknowledgeNotFoundBarcode();
+      expect(notifier.state.isProductAdditionBlocked, isFalse);
 
       // Pasif ürün (R-01)
       final passiveOk = await notifier.scanBarcode('8690009990001');
@@ -324,6 +329,48 @@ void main() {
       expect(syncTriggered, isTrue);
       expect(isolatedNotifier.state.errorMessage, isNull);
     });
+
+    test(
+      '5. Bilinmeyen barkod sonrası uyarı onaylanana kadar ekstra ürün eklenemez',
+      () async {
+        expect(notifier.state.isProductAdditionBlocked, isFalse);
+        expect(notifier.state.unacknowledgedNotFoundBarcode, isNull);
+
+        // Bilinmeyen barkod kilidi başlatır
+        final unknownOk = await notifier.scanBarcode('8699999999999');
+        expect(unknownOk, isFalse);
+        expect(notifier.state.isProductAdditionBlocked, isTrue);
+        expect(
+          notifier.state.unacknowledgedNotFoundBarcode,
+          equals('8699999999999'),
+        );
+
+        // Onaylanmadan geçerli barkod okutulsa veya addProduct çağrılsa bile eklenmez
+        final blockedScan = await notifier.scanBarcode('8690504018241');
+        expect(blockedScan, isFalse);
+        expect(notifier.state.items, isEmpty);
+        expect(notifier.state.isProductAdditionBlocked, isTrue);
+
+        final blockedAdd = notifier.addProduct(bread);
+        expect(blockedAdd, isFalse);
+        expect(notifier.state.items, isEmpty);
+        expect(
+          notifier.state.unacknowledgedNotFoundBarcode,
+          equals('8699999999999'),
+        );
+
+        // Uyarı onaylandıktan sonra kilit açılır ve ürün eklenebilir
+        notifier.acknowledgeNotFoundBarcode();
+        expect(notifier.state.isProductAdditionBlocked, isFalse);
+        expect(notifier.state.unacknowledgedNotFoundBarcode, isNull);
+        expect(notifier.state.errorMessage, isNull);
+
+        final afterAck = await notifier.scanBarcode('8690504018241');
+        expect(afterAck, isTrue);
+        expect(notifier.state.items, hasLength(1));
+        expect(notifier.state.items.single.quantityMilli, equals(1000));
+      },
+    );
   });
 }
 

@@ -285,7 +285,7 @@ void main() {
         expect(find.text('Somun Ekmek 200g'), findsOneWidget);
         expect(barcodeFieldWidget.focusNode!.hasFocus, isTrue);
 
-        // Bulunamayan barkod hata şeridinden "Ürün Ara" hızlı aksiyonu açılır
+        // Bulunamayan barkod uyarı popup'ı açılır; onaylanmadan HID ile ekstra ürün eklenemez
         await tester.enterText(
           find.byKey(const Key('barcode_input_field')),
           '9999999999999',
@@ -293,10 +293,22 @@ void main() {
         await tester.testTextInput.receiveAction(TextInputAction.done);
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('error_banner_search_button')), findsOneWidget);
-        await tester.tap(find.byKey(const Key('error_banner_search_button')));
+        expect(find.byKey(const Key('not_found_barcode_dialog')), findsOneWidget);
+        await simulateHidScan(tester, '8690000111222');
+        expect(find.byKey(const Key('not_found_barcode_dialog')), findsOneWidget);
+        expect(find.text('Doğal Kaynak Suyu 1.5L'), findsNothing);
+
+        // Uyarı popup'ı içindeki "Ürün Ara" butonu uyarıyı onaylar ve aramayı açar
+        expect(
+          find.byKey(const Key('not_found_barcode_search_button')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const Key('not_found_barcode_search_button')),
+        );
         await tester.pumpAndSettle();
 
+        expect(find.byKey(const Key('not_found_barcode_dialog')), findsNothing);
         expect(find.byKey(const Key('product_search_dialog')), findsOneWidget);
 
         // Ürün arama diyalogunda tek eşleşmeye Enter basılınca doğrudan sepete eklenir ve kapanır

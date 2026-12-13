@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../theme/design_tokens.dart';
 import 'app_buttons.dart';
@@ -15,6 +16,7 @@ class AppDialog extends StatelessWidget {
   final double maxWidth;
   final double? maxHeight;
   final VoidCallback? onClose;
+  final bool showCloseButton;
 
   const AppDialog({
     super.key,
@@ -27,6 +29,7 @@ class AppDialog extends StatelessWidget {
     this.maxWidth = 560,
     this.maxHeight,
     this.onClose,
+    this.showCloseButton = true,
   });
 
   @override
@@ -107,12 +110,13 @@ class AppDialog extends StatelessWidget {
                       ],
                     ),
                   ),
-                  AppIconButton(
-                    icon: Icons.close_rounded,
-                    tooltip: 'Kapat',
-                    size: screenSize.width < 600 ? 48 : 44,
-                    onPressed: onClose ?? () => Navigator.of(context).pop(),
-                  ),
+                  if (showCloseButton)
+                    AppIconButton(
+                      icon: Icons.close_rounded,
+                      tooltip: 'Kapat',
+                      size: screenSize.width < 600 ? 48 : 44,
+                      onPressed: onClose ?? () => Navigator.of(context).pop(),
+                    ),
                 ],
               ),
             ),
@@ -591,6 +595,144 @@ class AppOfflineIndicator extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Bulunamayan barkod uyarı penceresinden dönen kullanıcı onay sonucu.
+enum NotFoundBarcodeDialogAction { acknowledged, openProductSearch }
+
+/// Barkod okuyucu ile okutulan ürün yerel katalogda bulunamadığında gösterilen
+/// ve kullanıcı/market sahibi onaylayana kadar ekstra ürün eklenmesini kilitleyen
+/// zorunlu uyarı penceresi.
+///
+/// USB HID barkod okuyucuların her tarama sonuna eklediği `Enter` tuşunun
+/// uyarıyı kendiliğinden kapatmasını önlemek amacıyla `Enter`, `NumpadEnter`,
+/// `Space`, `Tab` ve `Esc` tuşları tüketilir; yalnızca ekrandaki butonlara
+/// tıklanarak/dokunularak onaylanabilir.
+class NotFoundBarcodeDialog extends StatelessWidget {
+  final String barcode;
+  final bool showProductSearchAction;
+
+  const NotFoundBarcodeDialog({
+    super.key,
+    required this.barcode,
+    this.showProductSearchAction = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.mmsColors;
+
+    return PopScope(
+      canPop: false,
+      child: Focus(
+        autofocus: true,
+        onKeyEvent: (_, event) {
+          // Donanım tarayıcıdan veya klavyeden gelen tuşların diyaloğu
+          // kazara onaylamasını/kapatmasını önle.
+          if (event is KeyDownEvent || event is KeyRepeatEvent) {
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: AppDialog(
+          key: const Key('not_found_barcode_dialog'),
+          title: 'Ürün Bulunamadı',
+          subtitle: 'Onaylanana kadar yeni ürün ekleme durduruldu',
+          icon: Icons.warning_amber_rounded,
+          iconColor: colors.danger,
+          maxWidth: 480,
+          showCloseButton: false,
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(MmsSpacing.md),
+                  decoration: BoxDecoration(
+                    color: colors.dangerBg,
+                    borderRadius: BorderRadius.circular(MmsRadius.md),
+                    border: Border.all(color: colors.danger, width: 1.5),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'OKUTULAN BARKOD',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.6,
+                          color: colors.dangerText,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      SelectableText(
+                        barcode,
+                        key: const Key('not_found_barcode_value'),
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          color: colors.dangerText,
+                          fontFeatures: MmsTypography.tabularFigures,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: MmsSpacing.md),
+                Text(
+                  'Bu barkoda kayıtlı aktif ürün yerel katalogda bulunamadı. Tanımsız ürün sepete eklenmedi.',
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: colors.textPrimary,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: MmsSpacing.xs),
+                Text(
+                  'Yanlışlıkla art arda ürün geçmesini önlemek için siz onaylayana kadar sepete ekstra ürün eklenmeyecektir. Ürünü Ürünler ekranından ekleyebilir veya Master Hub ile senkronize edebilirsiniz.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: colors.textSecondary,
+                    height: 1.45,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            if (showProductSearchAction)
+              ExcludeFocus(
+                child: AppButton(
+                  key: const Key('not_found_barcode_search_button'),
+                  label: 'Ürün Ara',
+                  icon: Icons.search_rounded,
+                  variant: AppButtonVariant.secondary,
+                  minHeight: 48,
+                  onPressed: () => Navigator.of(
+                    context,
+                  ).pop(NotFoundBarcodeDialogAction.openProductSearch),
+                ),
+              ),
+            ExcludeFocus(
+              child: AppButton(
+                key: const Key('not_found_barcode_confirm_button'),
+                label: 'Tamam, Onaylıyorum',
+                icon: Icons.check_circle_outline_rounded,
+                variant: AppButtonVariant.danger,
+                minHeight: 48,
+                onPressed: () => Navigator.of(
+                  context,
+                ).pop(NotFoundBarcodeDialogAction.acknowledged),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

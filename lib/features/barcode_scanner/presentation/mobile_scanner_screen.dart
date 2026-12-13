@@ -21,6 +21,10 @@ class MobileScannerScreen extends StatefulWidget {
   /// edilen barkod bu geri çağırımla işlenir ve sonucu ekranda gösterilir.
   final Future<ScanFeedback> Function(String barcode)? onContinuousBarcode;
 
+  /// Sürekli taramada ürün bulunamadığında gösterilen onay popup'ı
+  /// kullanıcı tarafından onaylandığında çağrılır.
+  final VoidCallback? onNotFoundAcknowledged;
+
   /// `true` olduğunda yalnızca QR kodları taranır ve ürün barkodu sanitizasyonu
   /// (64 karakter sınırı) uygulanmaz; cihaz eşleştirme JSON/URL yükleri desteklenir.
   final bool rawQrMode;
@@ -44,6 +48,7 @@ class MobileScannerScreen extends StatefulWidget {
     this.title = 'Kamera ile Barkod Tara',
     this.subtitle = 'Barkodu çerçeve içerisine yerleştirin',
     this.onContinuousBarcode,
+    this.onNotFoundAcknowledged,
     this.rawQrMode = false,
   });
 
@@ -57,6 +62,7 @@ class _MobileScannerScreenState extends State<MobileScannerScreen> {
   ContinuousScanSession? _session;
   ScanFeedback? _feedback;
   bool _hasCompleted = false;
+  bool _isAwaitingNotFoundAck = false;
   bool _torchEnabled = false;
 
   bool get _isContinuous => widget.onContinuousBarcode != null;
@@ -102,7 +108,7 @@ class _MobileScannerScreenState extends State<MobileScannerScreen> {
   }
 
   void _handleCapture(BarcodeCapture capture) {
-    if (_hasCompleted) return;
+    if (_hasCompleted || _isAwaitingNotFoundAck) return;
     if (widget.rawQrMode) {
       for (final barcode in capture.barcodes) {
         final candidate = barcode.rawValue ?? barcode.displayValue;
@@ -133,11 +139,24 @@ class _MobileScannerScreenState extends State<MobileScannerScreen> {
     ContinuousScanSession session,
     BarcodeCapture capture,
   ) async {
+    if (_isAwaitingNotFoundAck || session.isProcessing) return;
     for (final barcode in capture.barcodes) {
-      final feedback = await session.handleRaw(
-        barcode.rawValue ?? barcode.displayValue,
-      );
+      final raw = barcode.rawValue ?? barcode.displayValue;
+      final feedback = await session.handleRaw(raw);
       if (feedback == null) continue;
+      if (feedback.kind == ScanFeedbackKind.notFound &&
+          mounted &&
+          !_hasCompleted) {
+        setState(() {
+          _feedback = feedback;
+          _isAwaitingNotFoundAck = true;
+        });
+        unawaited(HapticFeedback.heavyImpact());
+        await _showNotFoundWarningAndWait(
+          feedback.barcode ?? (raw?.trim() ?? ''),
+        );
+        return;
+      }
       unawaited(
         feedback.isSuccess
             ? HapticFeedback.mediumImpact()
@@ -147,6 +166,27 @@ class _MobileScannerScreenState extends State<MobileScannerScreen> {
         setState(() => _feedback = feedback);
       }
       return;
+    }
+  }
+
+  Future<void> _showNotFoundWarningAndWait(String barcode) async {
+    if (!mounted || _hasCompleted) {
+      _isAwaitingNotFoundAck = false;
+      return;
+    }
+    try {
+      await showDialog<NotFoundBarcodeDialogAction>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => NotFoundBarcodeDialog(barcode: barcode),
+      );
+      widget.onNotFoundAcknowledged?.call();
+    } finally {
+      if (mounted) {
+        setState(() => _isAwaitingNotFoundAck = false);
+      } else {
+        _isAwaitingNotFoundAck = false;
+      }
     }
   }
 

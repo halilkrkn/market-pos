@@ -6,12 +6,16 @@ enum ScanFeedbackKind { success, notFound, error }
 class ScanFeedback {
   final ScanFeedbackKind kind;
   final String message;
+  final String? barcode;
 
-  const ScanFeedback._(this.kind, this.message);
+  const ScanFeedback._(this.kind, this.message, {this.barcode});
 
-  const ScanFeedback.success(String message) : this._(ScanFeedbackKind.success, message);
-  const ScanFeedback.notFound(String message) : this._(ScanFeedbackKind.notFound, message);
-  const ScanFeedback.error(String message) : this._(ScanFeedbackKind.error, message);
+  const ScanFeedback.success(String message, {String? barcode})
+    : this._(ScanFeedbackKind.success, message, barcode: barcode);
+  const ScanFeedback.notFound(String message, {String? barcode})
+    : this._(ScanFeedbackKind.notFound, message, barcode: barcode);
+  const ScanFeedback.error(String message, {String? barcode})
+    : this._(ScanFeedbackKind.error, message, barcode: barcode);
 
   bool get isSuccess => kind == ScanFeedbackKind.success;
 }

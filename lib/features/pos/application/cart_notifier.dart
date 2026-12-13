@@ -26,6 +26,9 @@ class CartNotifier extends StateNotifier<CartState> {
 
   /// Barkod okutulduğunda yerel katalogdan sorgular; pasif ve bilinmeyen barkodları reddeder (`OD-03`, `R-01`).
   Future<bool> scanBarcode(String rawBarcode) async {
+    if (state.isProductAdditionBlocked) {
+      return false;
+    }
     final sanitized = BarcodeInputSanitizer.sanitize(rawBarcode);
     if (!sanitized.isValid) {
       if (!mounted) return false;
@@ -54,6 +57,7 @@ class CartNotifier extends StateNotifier<CartState> {
             errorMessage:
                 'Barkod yerel katalogda bulunamadı (${result.barcode}). Tanımsız ürün doğrudan sepete eklenemez; ürünü Ürünler ekranından ekleyebilir veya Master Hub ile senkronize edebilirsiniz.',
             infoMessage: null,
+            unacknowledgedNotFoundBarcode: result.barcode,
           );
           return false;
       }
@@ -79,6 +83,9 @@ class CartNotifier extends StateNotifier<CartState> {
     PosProduct product, {
     int quantityMilli = Money.quantityScale,
   }) {
+    if (state.isProductAdditionBlocked) {
+      return false;
+    }
     try {
       state = state.addProduct(product, quantityMilli: quantityMilli);
       return true;
@@ -159,6 +166,16 @@ class CartNotifier extends StateNotifier<CartState> {
 
   void clearMessages() {
     state = state.copyWith(errorMessage: null, infoMessage: null);
+  }
+
+  /// Bulunamayan barkod uyarı popup'ı kullanıcı/market sahibi tarafından onaylandığında
+  /// ekstra ürün ekleme kilidini kaldırır.
+  void acknowledgeNotFoundBarcode() {
+    if (state.unacknowledgedNotFoundBarcode == null) return;
+    state = state.copyWith(
+      unacknowledgedNotFoundBarcode: null,
+      errorMessage: null,
+    );
   }
 
   /// Kanonik `PaymentMethod` (`CASH` / `CARD`) doğrulamasıyla satışı atomik kaydeder (`BR-POS-07`).

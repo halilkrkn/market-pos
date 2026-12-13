@@ -14,6 +14,7 @@ class CartState {
   final String? errorMessage;
   final String? infoMessage;
   final PosCompletedSale? lastCompletedSale;
+  final String? unacknowledgedNotFoundBarcode;
 
   CartState._({
     required List<CartItem> items,
@@ -22,6 +23,7 @@ class CartState {
     this.errorMessage,
     this.infoMessage,
     this.lastCompletedSale,
+    this.unacknowledgedNotFoundBarcode,
   }) : items = List<CartItem>.unmodifiable(items);
 
   factory CartState.empty({
@@ -60,6 +62,9 @@ class CartState {
   /// İşlem devam etmiyorken ve sepet ödenebilir durumdayken ödeme başlatılabilir.
   bool get canCheckout => !isProcessing && hasPayableItems;
 
+  /// Bulunamayan barkod uyarısı kullanıcı tarafından onaylanana kadar ekstra ürün eklemeyi engeller.
+  bool get isProductAdditionBlocked => unacknowledgedNotFoundBarcode != null;
+
   CartItem? get selectedItem {
     if (items.isEmpty) return null;
     if (selectedProductId != null) {
@@ -75,6 +80,11 @@ class CartState {
     PosProduct product, {
     int quantityMilli = Money.quantityScale,
   }) {
+    if (isProductAdditionBlocked) {
+      throw PosDomainException(
+        'Bulunamayan barkod uyarısı ($unacknowledgedNotFoundBarcode) onaylanmadan yeni ürün eklenemez.',
+      );
+    }
     if (!product.isActive) {
       throw PosDomainException('Pasif ürün satışa eklenemez: ${product.name}');
     }
@@ -188,6 +198,7 @@ class CartState {
     Object? errorMessage = _unset,
     Object? infoMessage = _unset,
     Object? lastCompletedSale = _unset,
+    Object? unacknowledgedNotFoundBarcode = _unset,
   }) {
     return CartState._(
       items: items ?? this.items,
@@ -204,6 +215,10 @@ class CartState {
       lastCompletedSale: identical(lastCompletedSale, _unset)
           ? this.lastCompletedSale
           : lastCompletedSale as PosCompletedSale?,
+      unacknowledgedNotFoundBarcode:
+          identical(unacknowledgedNotFoundBarcode, _unset)
+          ? this.unacknowledgedNotFoundBarcode
+          : unacknowledgedNotFoundBarcode as String?,
     );
   }
 

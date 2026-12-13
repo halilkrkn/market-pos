@@ -40,6 +40,7 @@ class _FakeScanner implements CameraBarcodeScannerService {
   Future<CameraScanResult> scanContinuously(
     BuildContext context, {
     required Future<ScanFeedback> Function(String barcode) onBarcode,
+    VoidCallback? onNotFoundAcknowledged,
     String title = '',
     String subtitle = '',
   }) async =>

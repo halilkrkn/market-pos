@@ -61,6 +61,7 @@ class _FakeCameraScanner implements CameraBarcodeScannerService {
   Future<CameraScanResult> scanContinuously(
     BuildContext context, {
     required Future<ScanFeedback> Function(String barcode) onBarcode,
+    VoidCallback? onNotFoundAcknowledged,
     String title = 'Sürekli Barkod Tarama',
     String subtitle = 'Ürünleri sırayla çerçeveye hizalayın',
   }) async =>

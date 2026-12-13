@@ -238,10 +238,56 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Somun Ekmek 200g'), findsNothing);
 
-      // Bilinmeyen barkod (OD-03) -> sepete eklemez, ürün oluşturmaz, net uyarı gösterir
+      // Bilinmeyen barkod (OD-03) -> sepete eklemez, ürün oluşturmaz, onay popup'ı açar
       await scanBarcodeInUi(tester, '8699999999999');
-      expect(find.textContaining('yerel katalogda bulunamadı'), findsOneWidget);
+      expect(find.byKey(const Key('not_found_barcode_dialog')), findsOneWidget);
+      expect(find.text('8699999999999'), findsOneWidget);
       expect(await localDb.getLocalProductsCount(), equals(3));
+
+      // Uyarı popup'ı onaylanmadan Enter, Esc, boşluğa tıklama veya yeni HID barkod okutma ürünü eklemez
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('not_found_barcode_dialog')), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('not_found_barcode_dialog')), findsOneWidget);
+
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('not_found_barcode_dialog')), findsOneWidget);
+
+      for (final key in [
+        LogicalKeyboardKey.digit8,
+        LogicalKeyboardKey.digit6,
+        LogicalKeyboardKey.digit9,
+        LogicalKeyboardKey.digit0,
+        LogicalKeyboardKey.digit5,
+        LogicalKeyboardKey.digit0,
+        LogicalKeyboardKey.digit4,
+        LogicalKeyboardKey.digit0,
+        LogicalKeyboardKey.digit1,
+        LogicalKeyboardKey.digit8,
+        LogicalKeyboardKey.digit2,
+        LogicalKeyboardKey.digit4,
+        LogicalKeyboardKey.digit1,
+        LogicalKeyboardKey.enter,
+      ]) {
+        await tester.sendKeyEvent(key);
+      }
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('not_found_barcode_dialog')), findsOneWidget);
+      expect(find.text('Somun Ekmek 200g'), findsNothing);
+
+      // Market sahibi popup'ı onayladığında kapanır ve sonraki barkod eklenebilir
+      await tester.tap(
+        find.byKey(const Key('not_found_barcode_confirm_button')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('not_found_barcode_dialog')), findsNothing);
+
+      await scanBarcodeInUi(tester, '8690504018241');
+      expect(find.text('Somun Ekmek 200g'), findsOneWidget);
 
       // Pasif ürün (R-01) -> sepete eklemez
       await scanBarcodeInUi(tester, '8690009990001');

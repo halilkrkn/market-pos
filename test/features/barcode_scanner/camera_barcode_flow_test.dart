@@ -35,6 +35,7 @@ class _FakeCameraBarcodeScannerService implements CameraBarcodeScannerService {
   Future<CameraScanResult> scanContinuously(
     BuildContext context, {
     required Future<ScanFeedback> Function(String barcode) onBarcode,
+    VoidCallback? onNotFoundAcknowledged,
     String title = 'Sürekli Barkod Tarama',
     String subtitle = 'Ürünleri sırayla çerçeveye hizalayın',
   }) async {
@@ -261,9 +262,26 @@ void main() {
         final container = ProviderScope.containerOf(
           tester.element(find.byType(MarketPosApp)),
         );
-        final cart = container.read(cartProvider);
-        expect(cart.items, hasLength(1), reason: 'Aynı ürün yeni satır açmamalı');
-        expect(cart.items.single.quantityMilli, 2000);
+        final cartBeforeConfirm = container.read(cartProvider);
+        expect(
+          cartBeforeConfirm.items,
+          hasLength(1),
+          reason: 'Aynı ürün yeni satır açmamalı',
+        );
+        expect(cartBeforeConfirm.items.single.quantityMilli, 2000);
+        expect(cartBeforeConfirm.isProductAdditionBlocked, isTrue);
+
+        // Bulunamayan barkod için onay popup'ı açılır
+        expect(find.byKey(const Key('not_found_barcode_dialog')), findsOneWidget);
+        expect(find.text('8699999999994'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const Key('not_found_barcode_confirm_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('not_found_barcode_dialog')), findsNothing);
+        expect(container.read(cartProvider).isProductAdditionBlocked, isFalse);
 
         expect(fakeScanner.feedbacks.map((f) => f.kind).toList(), [
           ScanFeedbackKind.success,
@@ -272,6 +290,48 @@ void main() {
         ]);
         expect(fakeScanner.feedbacks[1].message, contains('Ayran 300ml'));
         expect(fakeScanner.feedbacks.last.message, contains('8699999999994'));
+      },
+    );
+
+    testWidgets(
+      '1c. Android POS sürekli tarama: bilinmeyen barkod onaylanmadan sonraki okunan ürün sepete eklenmez',
+      (WidgetTester tester) async {
+        final fakeScanner = _FakeCameraBarcodeScannerService(
+          const CameraScanResult.scanned('8699999999994'),
+        )..continuousBarcodes = ['8699999999994', '8690123456789'];
+
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              localDatabaseServiceProvider.overrideWithValue(localDb),
+              apiClientProvider.overrideWithValue(apiClient),
+              mmsUiProfileProvider.overrideWithValue(const MmsUiProfile.mobile()),
+              cameraBarcodeScannerProvider.overrideWithValue(fakeScanner),
+            ],
+            child: const MarketPosApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('pos_camera_scan_button')));
+        await tester.pumpAndSettle();
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(MarketPosApp)),
+        );
+        expect(container.read(cartProvider).items, isEmpty);
+        expect(find.byKey(const Key('not_found_barcode_dialog')), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const Key('not_found_barcode_confirm_button')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('not_found_barcode_dialog')), findsNothing);
+        expect(container.read(cartProvider).isProductAdditionBlocked, isFalse);
       },
     );
 
