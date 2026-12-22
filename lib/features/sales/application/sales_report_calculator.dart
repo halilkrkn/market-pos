@@ -8,12 +8,18 @@ class SalesReportLineInput {
   final String productName;
   final int vatRate;
   final int grossTotalCents;
+  final int quantityMilli;
+  final int unitPriceCents;
+  final int? unitPurchasePriceCents;
 
   const SalesReportLineInput({
     required this.productId,
     required this.productName,
     required this.vatRate,
     required this.grossTotalCents,
+    this.quantityMilli = 1000,
+    this.unitPriceCents = 0,
+    this.unitPurchasePriceCents,
   });
 }
 
@@ -51,6 +57,30 @@ class VatBreakdownRow {
   });
 }
 
+class ProductSalesReportRow {
+  final String productId;
+  final String productName;
+  final int netQuantityMilli;
+  final int unitSalePriceCents;
+  final int? unitPurchasePriceCents;
+  final int? unitProfitCents;
+  final int netSalesTotalCents;
+  final int? totalPurchaseCostCents;
+  final int? totalGrossProfitCents;
+
+  const ProductSalesReportRow({
+    required this.productId,
+    required this.productName,
+    required this.netQuantityMilli,
+    required this.unitSalePriceCents,
+    this.unitPurchasePriceCents,
+    this.unitProfitCents,
+    required this.netSalesTotalCents,
+    this.totalPurchaseCostCents,
+    this.totalGrossProfitCents,
+  });
+}
+
 class SalesReportSummary {
   final int netSalesTotalCents;
   final int netTransactionCount;
@@ -60,6 +90,10 @@ class SalesReportSummary {
   final int totalMatrahCents;
   final int totalVatCents;
   final List<VatBreakdownRow> vatBreakdown;
+  final int totalPurchaseCostCents;
+  final int estimatedGrossProfitCents;
+  final int missingCostProductCount;
+  final List<ProductSalesReportRow> productBreakdown;
 
   const SalesReportSummary({
     required this.netSalesTotalCents,
@@ -70,6 +104,10 @@ class SalesReportSummary {
     required this.totalMatrahCents,
     required this.totalVatCents,
     required this.vatBreakdown,
+    this.totalPurchaseCostCents = 0,
+    this.estimatedGrossProfitCents = 0,
+    this.missingCostProductCount = 0,
+    this.productBreakdown = const [],
   });
 }
 
@@ -97,6 +135,15 @@ class SalesReportCalculator {
     return (netBaseCents: netBase, vatAmountCents: grossCents - netBase);
   }
 
+  /// Birim alış fiyatı ve milli-birim miktardan Half-Up yuvarlamayla toplam maliyeti (kuruş) döner.
+  static int calculateCostCentsHalfUp({
+    required int unitPurchasePriceCents,
+    required int quantityMilli,
+  }) {
+    if (unitPurchasePriceCents <= 0 || quantityMilli <= 0) return 0;
+    return ((unitPurchasePriceCents * quantityMilli) + 500) ~/ 1000;
+  }
+
   static SalesReportSummary calculate(List<SalesReportSaleInput> sales) {
     var netSalesTotal = 0;
     var netTxCount = 0;
@@ -107,6 +154,7 @@ class SalesReportCalculator {
     final grossByVatRate = <int, int>{
       for (final rate in defaultDisplayVatRates) rate: 0,
     };
+    final productBuckets = <String, _MutableProductBucket>{};
 
     for (final sale in sales) {
       if (sale.status == 'CANCELLED') {
@@ -138,12 +186,41 @@ class SalesReportCalculator {
       for (final item in sale.items) {
         saleRateBuckets[item.vatRate] =
             (saleRateBuckets[item.vatRate] ?? 0) + item.grossTotalCents;
+        final bucket = productBuckets.putIfAbsent(
+          item.productId,
+          () => _MutableProductBucket(
+            productId: item.productId,
+            productName: item.productName,
+            unitPurchasePriceCents: item.unitPurchasePriceCents,
+            lastUnitSalePriceCents: item.unitPriceCents > 0
+                ? item.unitPriceCents
+                : (item.quantityMilli > 0
+                    ? ((item.grossTotalCents * 1000) +
+                            (item.quantityMilli ~/ 2)) ~/
+                        item.quantityMilli
+                    : item.grossTotalCents),
+          ),
+        );
+        bucket.netQuantityMilli += item.quantityMilli;
+        bucket.netSalesTotalCents += item.grossTotalCents;
+        if (bucket.unitPurchasePriceCents == null &&
+            item.unitPurchasePriceCents != null) {
+          bucket.unitPurchasePriceCents = item.unitPurchasePriceCents;
+        }
+        if (item.unitPriceCents > 0) {
+          bucket.lastUnitSalePriceCents = item.unitPriceCents;
+        }
       }
 
       if (sale.refundedItems.isNotEmpty) {
         for (final rItem in sale.refundedItems) {
           saleRateBuckets[rItem.vatRate] =
               (saleRateBuckets[rItem.vatRate] ?? 0) - rItem.grossTotalCents;
+          final bucket = productBuckets[rItem.productId];
+          if (bucket != null) {
+            bucket.netQuantityMilli -= rItem.quantityMilli;
+            bucket.netSalesTotalCents -= rItem.grossTotalCents;
+          }
         }
       } else if (sale.totalRefundCents > 0) {
         // Satır bazlı iade bilgisi yoksa iadeyi toplam içinde en büyük KDV diliminden düş.
@@ -192,6 +269,61 @@ class SalesReportCalculator {
       );
     }
 
+    var totalPurchaseCost = 0;
+    var estimatedGrossProfit = 0;
+    var missingCostCount = 0;
+    final productRows = <ProductSalesReportRow>[];
+
+    for (final bucket in productBuckets.values) {
+      if (bucket.netQuantityMilli <= 0 || bucket.netSalesTotalCents <= 0) {
+        continue;
+      }
+      final unitSalePrice = bucket.lastUnitSalePriceCents > 0
+          ? bucket.lastUnitSalePriceCents
+          : (((bucket.netSalesTotalCents * 1000) +
+                  (bucket.netQuantityMilli ~/ 2)) ~/
+              bucket.netQuantityMilli);
+      final unitPurchase = bucket.unitPurchasePriceCents;
+      if (unitPurchase != null) {
+        final rowCost = calculateCostCentsHalfUp(
+          unitPurchasePriceCents: unitPurchase,
+          quantityMilli: bucket.netQuantityMilli,
+        );
+        final rowProfit = bucket.netSalesTotalCents - rowCost;
+        totalPurchaseCost = Money.safeAddCents(totalPurchaseCost, rowCost);
+        estimatedGrossProfit =
+            Money.safeAddCents(estimatedGrossProfit, rowProfit);
+        productRows.add(
+          ProductSalesReportRow(
+            productId: bucket.productId,
+            productName: bucket.productName,
+            netQuantityMilli: bucket.netQuantityMilli,
+            unitSalePriceCents: unitSalePrice,
+            unitPurchasePriceCents: unitPurchase,
+            unitProfitCents: unitSalePrice - unitPurchase,
+            netSalesTotalCents: bucket.netSalesTotalCents,
+            totalPurchaseCostCents: rowCost,
+            totalGrossProfitCents: rowProfit,
+          ),
+        );
+      } else {
+        missingCostCount++;
+        productRows.add(
+          ProductSalesReportRow(
+            productId: bucket.productId,
+            productName: bucket.productName,
+            netQuantityMilli: bucket.netQuantityMilli,
+            unitSalePriceCents: unitSalePrice,
+            netSalesTotalCents: bucket.netSalesTotalCents,
+          ),
+        );
+      }
+    }
+
+    productRows.sort(
+      (a, b) => b.netSalesTotalCents.compareTo(a.netSalesTotalCents),
+    );
+
     return SalesReportSummary(
       netSalesTotalCents: netSalesTotal,
       netTransactionCount: netTxCount,
@@ -201,6 +333,10 @@ class SalesReportCalculator {
       totalMatrahCents: totalMatrah,
       totalVatCents: totalVat,
       vatBreakdown: vatRows,
+      totalPurchaseCostCents: totalPurchaseCost,
+      estimatedGrossProfitCents: estimatedGrossProfit,
+      missingCostProductCount: missingCostCount,
+      productBreakdown: productRows,
     );
   }
 
@@ -248,6 +384,11 @@ class SalesReportCalculator {
     buf.writeln('Kart Toplami;${_formatCentsCsv(summary.cardNetTotalCents)}');
     buf.writeln('Toplam Matrah (KDV Haric);${_formatCentsCsv(summary.totalMatrahCents)}');
     buf.writeln('Toplam KDV;${_formatCentsCsv(summary.totalVatCents)}');
+    buf.writeln('Toplam Alis Maliyeti;${_formatCentsCsv(summary.totalPurchaseCostCents)}');
+    buf.writeln('Tahmini Brut Kar;${_formatCentsCsv(summary.estimatedGrossProfitCents)}');
+    if (summary.missingCostProductCount > 0) {
+      buf.writeln('Alis Fiyati Eksik Urun Sayisi;${summary.missingCostProductCount}');
+    }
     buf.writeln('');
     buf.writeln('KDV Orani;Matrah (TL);KDV Tutari (TL);KDV Dahil Toplam (TL)');
     for (final row in summary.vatBreakdown) {
@@ -255,11 +396,62 @@ class SalesReportCalculator {
         '%${row.vatRate};${_formatCentsCsv(row.netBaseCents)};${_formatCentsCsv(row.vatAmountCents)};${_formatCentsCsv(row.grossTotalCents)}',
       );
     }
+    if (summary.productBreakdown.isNotEmpty) {
+      buf.writeln('');
+      buf.writeln(
+        'Urun Adi;Net Miktar;Alis Fiyati (TL);Satis Fiyati (TL);Birim Kar (TL);Net Satis (TL);Toplam Maliyet (TL);Brut Kar (TL)',
+      );
+      for (final row in summary.productBreakdown) {
+        final qtyStr = _formatMilliCsv(row.netQuantityMilli);
+        final purchaseStr = row.unitPurchasePriceCents != null
+            ? _formatCentsCsv(row.unitPurchasePriceCents!)
+            : '';
+        final unitProfitStr = row.unitProfitCents != null
+            ? _formatCentsCsv(row.unitProfitCents!)
+            : '';
+        final costStr = row.totalPurchaseCostCents != null
+            ? _formatCentsCsv(row.totalPurchaseCostCents!)
+            : '';
+        final grossProfitStr = row.totalGrossProfitCents != null
+            ? _formatCentsCsv(row.totalGrossProfitCents!)
+            : '';
+        buf.writeln(
+          '${_escapeCsvCell(row.productName)};$qtyStr;$purchaseStr;${_formatCentsCsv(row.unitSalePriceCents)};$unitProfitStr;${_formatCentsCsv(row.netSalesTotalCents)};$costStr;$grossProfitStr',
+        );
+      }
+    }
     return buf.toString();
+  }
+
+  static String _formatMilliCsv(int milli) {
+    final absVal = milli.abs();
+    final sign = milli < 0 ? '-' : '';
+    final whole = absVal ~/ 1000;
+    final frac = absVal % 1000;
+    if (frac == 0) return '$sign$whole';
+    final fracStr =
+        frac.toString().padLeft(3, '0').replaceFirst(RegExp(r'0+$'), '');
+    return '$sign$whole.$fracStr';
   }
 
   /// UTF-8 BOM + CSV bayt dizisini üretir (Excel'de Türkçe karakterler bozulmaz).
   static List<int> encodeCsvUtf8Bom(String csvContent) {
     return <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(csvContent)];
   }
+}
+
+class _MutableProductBucket {
+  final String productId;
+  final String productName;
+  int? unitPurchasePriceCents;
+  int lastUnitSalePriceCents;
+  int netQuantityMilli = 0;
+  int netSalesTotalCents = 0;
+
+  _MutableProductBucket({
+    required this.productId,
+    required this.productName,
+    this.unitPurchasePriceCents,
+    required this.lastUnitSalePriceCents,
+  });
 }

@@ -369,13 +369,13 @@ void main() {
         expect(find.text('Yeni Ürün Tanımla'), findsOneWidget);
         final textFields = find.byType(TextFormField);
         expect(
-          tester.widget<TextFormField>(textFields.at(2)).controller?.text,
+          tester.widget<TextFormField>(textFields.at(3)).controller?.text,
           '8699988776655',
         );
         expect(find.byKey(const Key('product_barcode_camera_button')), findsOneWidget);
 
         await tester.enterText(textFields.at(0), 'Meyve Suyu 1L');
-        await tester.enterText(textFields.at(1), '34.50');
+        await tester.enterText(textFields.at(2), '34.50');
         await tester.enterText(
           find.widgetWithText(TextFormField, 'Başlangıç Stoğu (Tam Sayı)'),
           '10',

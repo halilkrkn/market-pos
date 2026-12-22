@@ -617,6 +617,11 @@ class ClientSyncService {
                 ? null
                 : rawCategoryId;
 
+        final hasPurchasePrice = pMap.containsKey('purchase_price');
+        final rawPurchasePrice = pMap['purchase_price'];
+        final int? effectivePurchasePrice =
+            rawPurchasePrice is num ? rawPurchasePrice.toInt() : null;
+
         productCompanions.add(LocalProductsCompanion(
           id: Value(pId),
           barcode: Value(pBarcode),
@@ -625,6 +630,9 @@ class ClientSyncService {
               ? Value(effectiveCategoryId)
               : const Value.absent(),
           price: Value(pMap['price'] as int),
+          purchasePrice: hasPurchasePrice
+              ? Value(effectivePurchasePrice)
+              : const Value.absent(),
           priceVersionId: Value(priceVersionId),
           stock: Value(pMap['stock'] as int),
           stockUnit: Value(pMap['stock_unit'] as String? ?? 'adet'),

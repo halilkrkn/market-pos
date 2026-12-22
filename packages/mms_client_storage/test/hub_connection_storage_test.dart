@@ -170,16 +170,16 @@ void main() {
       }
     });
 
-    test('taze kurulumda schemaVersion=4 olur ve başlangıçta Hub ayarı null döner', () async {
+    test('taze kurulumda schemaVersion=5 olur ve başlangıçta Hub ayarı null döner', () async {
       final db = ClientDatabase(dbFile);
       addTearDown(db.close);
       final repo = ClientStorageRepository(db);
 
-      expect(db.schemaVersion, 4);
+      expect(db.schemaVersion, 5);
       expect(await repo.getStoredHubConnection(allowLoopback: false), isNull);
 
       final versionRows = await db.customSelect('PRAGMA user_version;').get();
-      expect(versionRows.single.data['user_version'], 4);
+      expect(versionRows.single.data['user_version'], 5);
     });
 
     test('kaydedilen Hub bağlantısı veritabanı kapatılıp açıldıktan sonra korunur', () async {
@@ -356,7 +356,7 @@ void main() {
         rawDb.close();
       }
 
-      // 3. v2 dosyasını Drift ClientDatabase (güncel schemaVersion=4) ile aç; 2 -> 3 -> 4 zinciri çalışır
+      // 3. v2 dosyasını Drift ClientDatabase (güncel schemaVersion=5) ile aç; 2 -> 3 -> 4 -> 5 zinciri çalışır
       final upgradedDb = ClientDatabase(legacyV2File);
       addTearDown(upgradedDb.close);
       final repo = ClientStorageRepository(upgradedDb);
@@ -366,7 +366,7 @@ void main() {
 
       final userVersionRows =
           await upgradedDb.customSelect('PRAGMA user_version;').get();
-      expect(userVersionRows.single.data['user_version'], 4);
+      expect(userVersionRows.single.data['user_version'], 5);
       final movementCols = (await upgradedDb
               .customSelect("PRAGMA table_info('local_stock_movements');")
               .get())

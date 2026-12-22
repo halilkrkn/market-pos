@@ -7,6 +7,7 @@ class SalesReportQueryData {
   final Map<String, List<LocalRefund>> refundsBySaleId;
   final Map<String, List<LocalRefundItem>> refundItemsByRefundId;
   final Map<String, int> productVatRates;
+  final Map<String, int?> productPurchasePrices;
 
   const SalesReportQueryData({
     required this.sales,
@@ -14,5 +15,6 @@ class SalesReportQueryData {
     required this.refundsBySaleId,
     required this.refundItemsByRefundId,
     required this.productVatRates,
+    this.productPurchasePrices = const {},
   });
 }

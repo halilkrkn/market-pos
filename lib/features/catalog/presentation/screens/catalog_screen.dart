@@ -340,6 +340,18 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
           Expanded(
             flex: 2,
             child: Text(
+              'Alış Fiyatı',
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: colors.textSecondary,
+              ),
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: Text(
               'Satış Fiyatı',
               textAlign: TextAlign.right,
               style: TextStyle(
@@ -493,6 +505,24 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
               Expanded(
                 flex: 2,
                 child: Text(
+                  prod.purchasePrice != null
+                      ? Money.formatCents(prod.purchasePrice!)
+                      : '—',
+                  key: Key('product_purchase_price_${prod.id}'),
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: prod.purchasePrice != null
+                        ? colors.textSecondary
+                        : colors.textTertiary,
+                    fontFeatures: MmsTypography.tabularFigures,
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: Text(
                   Money.formatCents(prod.price),
                   textAlign: TextAlign.right,
                   style: TextStyle(
@@ -580,14 +610,31 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                       ),
                     ),
                     const SizedBox(width: MmsSpacing.xs),
-                    Text(
-                      Money.formatCents(prod.price),
-                      style: TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w800,
-                        color: colors.emerald,
-                        fontFeatures: MmsTypography.tabularFigures,
-                      ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          Money.formatCents(prod.price),
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            color: colors.emerald,
+                            fontFeatures: MmsTypography.tabularFigures,
+                          ),
+                        ),
+                        Text(
+                          'Alış: ${prod.purchasePrice != null ? Money.formatCents(prod.purchasePrice!) : '—'}',
+                          key: Key('mobile_product_purchase_price_${prod.id}'),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: prod.purchasePrice != null
+                                ? colors.textSecondary
+                                : colors.textTertiary,
+                            fontFeatures: MmsTypography.tabularFigures,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

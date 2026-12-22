@@ -151,5 +151,105 @@ void main() {
       final bytes = SalesReportCalculator.encodeCsvUtf8Bom(csv);
       expect(bytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
     });
+
+    test('alış maliyeti, tahmini brüt kâr, kısmi iade, eksik maliyetli ürün ve CSV sütunlarını doğru hesaplar', () {
+      final summary = SalesReportCalculator.calculate([
+        const SalesReportSaleInput(
+          saleId: 's-10',
+          status: 'PARTIALLY_REFUNDED',
+          paymentMethod: 'CASH',
+          grossTotalCents: 6000,
+          totalRefundCents: 2000,
+          items: [
+            // 3 adet x 20.00 TL satış = 60.00 TL, alış 12.00 TL
+            SalesReportLineInput(
+              productId: 'p-cost',
+              productName: 'Çay 1kg',
+              vatRate: 1,
+              grossTotalCents: 6000,
+              quantityMilli: 3000,
+              unitPriceCents: 2000,
+              unitPurchasePriceCents: 1200,
+            ),
+          ],
+          refundedItems: [
+            // 1 adet iade -> net 2 adet, satış 40.00 TL, maliyet 24.00 TL, kâr 16.00 TL
+            SalesReportLineInput(
+              productId: 'p-cost',
+              productName: 'Çay 1kg',
+              vatRate: 1,
+              grossTotalCents: 2000,
+              quantityMilli: 1000,
+              unitPriceCents: 2000,
+              unitPurchasePriceCents: 1200,
+            ),
+          ],
+        ),
+        const SalesReportSaleInput(
+          saleId: 's-11',
+          status: 'COMPLETED',
+          paymentMethod: 'CARD',
+          grossTotalCents: 3000,
+          items: [
+            // Alış fiyatı olmayan eski ürün -> satışı bozmaz, eksik maliyet sayılır
+            SalesReportLineInput(
+              productId: 'p-old',
+              productName: 'Eski Ürün',
+              vatRate: 20,
+              grossTotalCents: 3000,
+              quantityMilli: 2000,
+              unitPriceCents: 1500,
+            ),
+            // Kesirli miktar: 1.25 kg x 10.03 TL = 1253.75 -> Half-Up 1254 kuruş maliyet
+            SalesReportLineInput(
+              productId: 'p-kg',
+              productName: 'Elma',
+              vatRate: 1,
+              grossTotalCents: 2500,
+              quantityMilli: 1250,
+              unitPriceCents: 2000,
+              unitPurchasePriceCents: 1003,
+            ),
+          ],
+        ),
+      ]);
+
+      expect(summary.totalPurchaseCostCents, 2400 + 1254);
+      expect(summary.estimatedGrossProfitCents, (4000 - 2400) + (2500 - 1254));
+      expect(summary.missingCostProductCount, 1);
+      expect(summary.productBreakdown, hasLength(3));
+
+      final tea = summary.productBreakdown.firstWhere((r) => r.productId == 'p-cost');
+      expect(tea.netQuantityMilli, 2000);
+      expect(tea.unitPurchasePriceCents, 1200);
+      expect(tea.unitSalePriceCents, 2000);
+      expect(tea.unitProfitCents, 800);
+      expect(tea.totalPurchaseCostCents, 2400);
+      expect(tea.totalGrossProfitCents, 1600);
+
+      final oldProd = summary.productBreakdown.firstWhere((r) => r.productId == 'p-old');
+      expect(oldProd.unitPurchasePriceCents, isNull);
+      expect(oldProd.unitProfitCents, isNull);
+      expect(oldProd.totalPurchaseCostCents, isNull);
+      expect(oldProd.totalGrossProfitCents, isNull);
+
+      final csv = SalesReportCalculator.buildCsv(
+        summary: summary,
+        periodLabel: 'Bu Ay',
+        generatedAt: DateTime.utc(2026, 12, 22, 10, 0),
+      );
+      expect(csv, contains('Toplam Alis Maliyeti;36.54'));
+      expect(csv, contains('Tahmini Brut Kar;28.46'));
+      expect(csv, contains('Alis Fiyati Eksik Urun Sayisi;1'));
+      expect(
+        csv,
+        contains(
+          'Urun Adi;Net Miktar;Alis Fiyati (TL);Satis Fiyati (TL);Birim Kar (TL);Net Satis (TL);Toplam Maliyet (TL);Brut Kar (TL)',
+        ),
+      );
+      expect(csv, contains('Çay 1kg;2;12.00;20.00;8.00;40.00;24.00;16.00'));
+      expect(csv, contains('Eski Ürün;2;;15.00;;30.00;;'));
+      expect(csv, contains('Elma;1.25;10.03;20.00;9.97;25.00;12.54;12.46'));
+    });
   });
 }

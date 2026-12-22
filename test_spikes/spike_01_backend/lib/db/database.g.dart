@@ -387,6 +387,12 @@ class $ProductsTable extends Products with TableInfo<$ProductsTable, Product> {
   late final GeneratedColumn<int> price = GeneratedColumn<int>(
       'price', aliasedName, false,
       type: DriftSqlType.int, requiredDuringInsert: true);
+  static const VerificationMeta _purchasePriceMeta =
+      const VerificationMeta('purchasePrice');
+  @override
+  late final GeneratedColumn<int> purchasePrice = GeneratedColumn<int>(
+      'purchase_price', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
   static const VerificationMeta _priceVersionIdMeta =
       const VerificationMeta('priceVersionId');
   @override
@@ -465,6 +471,7 @@ class $ProductsTable extends Products with TableInfo<$ProductsTable, Product> {
         name,
         categoryId,
         price,
+        purchasePrice,
         priceVersionId,
         stock,
         stockUnit,
@@ -513,6 +520,12 @@ class $ProductsTable extends Products with TableInfo<$ProductsTable, Product> {
           _priceMeta, price.isAcceptableOrUnknown(data['price']!, _priceMeta));
     } else if (isInserting) {
       context.missing(_priceMeta);
+    }
+    if (data.containsKey('purchase_price')) {
+      context.handle(
+          _purchasePriceMeta,
+          purchasePrice.isAcceptableOrUnknown(
+              data['purchase_price']!, _purchasePriceMeta));
     }
     if (data.containsKey('price_version_id')) {
       context.handle(
@@ -585,6 +598,8 @@ class $ProductsTable extends Products with TableInfo<$ProductsTable, Product> {
           .read(DriftSqlType.string, data['${effectivePrefix}category_id']),
       price: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}price'])!,
+      purchasePrice: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}purchase_price']),
       priceVersionId: attachedDatabase.typeMapping.read(
           DriftSqlType.string, data['${effectivePrefix}price_version_id'])!,
       stock: attachedDatabase.typeMapping
@@ -620,6 +635,7 @@ class Product extends DataClass implements Insertable<Product> {
   final String name;
   final String? categoryId;
   final int price;
+  final int? purchasePrice;
   final String priceVersionId;
   final int stock;
   final String stockUnit;
@@ -635,6 +651,7 @@ class Product extends DataClass implements Insertable<Product> {
       required this.name,
       this.categoryId,
       required this.price,
+      this.purchasePrice,
       required this.priceVersionId,
       required this.stock,
       required this.stockUnit,
@@ -654,6 +671,9 @@ class Product extends DataClass implements Insertable<Product> {
       map['category_id'] = Variable<String>(categoryId);
     }
     map['price'] = Variable<int>(price);
+    if (!nullToAbsent || purchasePrice != null) {
+      map['purchase_price'] = Variable<int>(purchasePrice);
+    }
     map['price_version_id'] = Variable<String>(priceVersionId);
     map['stock'] = Variable<int>(stock);
     map['stock_unit'] = Variable<String>(stockUnit);
@@ -677,6 +697,9 @@ class Product extends DataClass implements Insertable<Product> {
           ? const Value.absent()
           : Value(categoryId),
       price: Value(price),
+      purchasePrice: purchasePrice == null && nullToAbsent
+          ? const Value.absent()
+          : Value(purchasePrice),
       priceVersionId: Value(priceVersionId),
       stock: Value(stock),
       stockUnit: Value(stockUnit),
@@ -698,6 +721,7 @@ class Product extends DataClass implements Insertable<Product> {
       name: serializer.fromJson<String>(json['name']),
       categoryId: serializer.fromJson<String?>(json['categoryId']),
       price: serializer.fromJson<int>(json['price']),
+      purchasePrice: serializer.fromJson<int?>(json['purchasePrice']),
       priceVersionId: serializer.fromJson<String>(json['priceVersionId']),
       stock: serializer.fromJson<int>(json['stock']),
       stockUnit: serializer.fromJson<String>(json['stockUnit']),
@@ -720,6 +744,7 @@ class Product extends DataClass implements Insertable<Product> {
       'name': serializer.toJson<String>(name),
       'categoryId': serializer.toJson<String?>(categoryId),
       'price': serializer.toJson<int>(price),
+      'purchasePrice': serializer.toJson<int?>(purchasePrice),
       'priceVersionId': serializer.toJson<String>(priceVersionId),
       'stock': serializer.toJson<int>(stock),
       'stockUnit': serializer.toJson<String>(stockUnit),
@@ -740,6 +765,7 @@ class Product extends DataClass implements Insertable<Product> {
           String? name,
           Value<String?> categoryId = const Value.absent(),
           int? price,
+          Value<int?> purchasePrice = const Value.absent(),
           String? priceVersionId,
           int? stock,
           String? stockUnit,
@@ -755,6 +781,8 @@ class Product extends DataClass implements Insertable<Product> {
         name: name ?? this.name,
         categoryId: categoryId.present ? categoryId.value : this.categoryId,
         price: price ?? this.price,
+        purchasePrice:
+            purchasePrice.present ? purchasePrice.value : this.purchasePrice,
         priceVersionId: priceVersionId ?? this.priceVersionId,
         stock: stock ?? this.stock,
         stockUnit: stockUnit ?? this.stockUnit,
@@ -775,6 +803,9 @@ class Product extends DataClass implements Insertable<Product> {
       categoryId:
           data.categoryId.present ? data.categoryId.value : this.categoryId,
       price: data.price.present ? data.price.value : this.price,
+      purchasePrice: data.purchasePrice.present
+          ? data.purchasePrice.value
+          : this.purchasePrice,
       priceVersionId: data.priceVersionId.present
           ? data.priceVersionId.value
           : this.priceVersionId,
@@ -802,6 +833,7 @@ class Product extends DataClass implements Insertable<Product> {
           ..write('name: $name, ')
           ..write('categoryId: $categoryId, ')
           ..write('price: $price, ')
+          ..write('purchasePrice: $purchasePrice, ')
           ..write('priceVersionId: $priceVersionId, ')
           ..write('stock: $stock, ')
           ..write('stockUnit: $stockUnit, ')
@@ -822,6 +854,7 @@ class Product extends DataClass implements Insertable<Product> {
       name,
       categoryId,
       price,
+      purchasePrice,
       priceVersionId,
       stock,
       stockUnit,
@@ -840,6 +873,7 @@ class Product extends DataClass implements Insertable<Product> {
           other.name == this.name &&
           other.categoryId == this.categoryId &&
           other.price == this.price &&
+          other.purchasePrice == this.purchasePrice &&
           other.priceVersionId == this.priceVersionId &&
           other.stock == this.stock &&
           other.stockUnit == this.stockUnit &&
@@ -858,6 +892,7 @@ class ProductsCompanion extends UpdateCompanion<Product> {
   final Value<String> name;
   final Value<String?> categoryId;
   final Value<int> price;
+  final Value<int?> purchasePrice;
   final Value<String> priceVersionId;
   final Value<int> stock;
   final Value<String> stockUnit;
@@ -874,6 +909,7 @@ class ProductsCompanion extends UpdateCompanion<Product> {
     this.name = const Value.absent(),
     this.categoryId = const Value.absent(),
     this.price = const Value.absent(),
+    this.purchasePrice = const Value.absent(),
     this.priceVersionId = const Value.absent(),
     this.stock = const Value.absent(),
     this.stockUnit = const Value.absent(),
@@ -891,6 +927,7 @@ class ProductsCompanion extends UpdateCompanion<Product> {
     required String name,
     this.categoryId = const Value.absent(),
     required int price,
+    this.purchasePrice = const Value.absent(),
     this.priceVersionId = const Value.absent(),
     required int stock,
     this.stockUnit = const Value.absent(),
@@ -912,6 +949,7 @@ class ProductsCompanion extends UpdateCompanion<Product> {
     Expression<String>? name,
     Expression<String>? categoryId,
     Expression<int>? price,
+    Expression<int>? purchasePrice,
     Expression<String>? priceVersionId,
     Expression<int>? stock,
     Expression<String>? stockUnit,
@@ -929,6 +967,7 @@ class ProductsCompanion extends UpdateCompanion<Product> {
       if (name != null) 'name': name,
       if (categoryId != null) 'category_id': categoryId,
       if (price != null) 'price': price,
+      if (purchasePrice != null) 'purchase_price': purchasePrice,
       if (priceVersionId != null) 'price_version_id': priceVersionId,
       if (stock != null) 'stock': stock,
       if (stockUnit != null) 'stock_unit': stockUnit,
@@ -950,6 +989,7 @@ class ProductsCompanion extends UpdateCompanion<Product> {
       Value<String>? name,
       Value<String?>? categoryId,
       Value<int>? price,
+      Value<int?>? purchasePrice,
       Value<String>? priceVersionId,
       Value<int>? stock,
       Value<String>? stockUnit,
@@ -966,6 +1006,7 @@ class ProductsCompanion extends UpdateCompanion<Product> {
       name: name ?? this.name,
       categoryId: categoryId ?? this.categoryId,
       price: price ?? this.price,
+      purchasePrice: purchasePrice ?? this.purchasePrice,
       priceVersionId: priceVersionId ?? this.priceVersionId,
       stock: stock ?? this.stock,
       stockUnit: stockUnit ?? this.stockUnit,
@@ -998,6 +1039,9 @@ class ProductsCompanion extends UpdateCompanion<Product> {
     }
     if (price.present) {
       map['price'] = Variable<int>(price.value);
+    }
+    if (purchasePrice.present) {
+      map['purchase_price'] = Variable<int>(purchasePrice.value);
     }
     if (priceVersionId.present) {
       map['price_version_id'] = Variable<String>(priceVersionId.value);
@@ -1042,6 +1086,7 @@ class ProductsCompanion extends UpdateCompanion<Product> {
           ..write('name: $name, ')
           ..write('categoryId: $categoryId, ')
           ..write('price: $price, ')
+          ..write('purchasePrice: $purchasePrice, ')
           ..write('priceVersionId: $priceVersionId, ')
           ..write('stock: $stock, ')
           ..write('stockUnit: $stockUnit, ')
@@ -6587,6 +6632,7 @@ typedef $$ProductsTableCreateCompanionBuilder = ProductsCompanion Function({
   required String name,
   Value<String?> categoryId,
   required int price,
+  Value<int?> purchasePrice,
   Value<String> priceVersionId,
   required int stock,
   Value<String> stockUnit,
@@ -6604,6 +6650,7 @@ typedef $$ProductsTableUpdateCompanionBuilder = ProductsCompanion Function({
   Value<String> name,
   Value<String?> categoryId,
   Value<int> price,
+  Value<int?> purchasePrice,
   Value<String> priceVersionId,
   Value<int> stock,
   Value<String> stockUnit,
@@ -6731,6 +6778,9 @@ class $$ProductsTableFilterComposer
 
   ColumnFilters<int> get price => $composableBuilder(
       column: $table.price, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get purchasePrice => $composableBuilder(
+      column: $table.purchasePrice, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<String> get priceVersionId => $composableBuilder(
       column: $table.priceVersionId,
@@ -6911,6 +6961,10 @@ class $$ProductsTableOrderingComposer
   ColumnOrderings<int> get price => $composableBuilder(
       column: $table.price, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<int> get purchasePrice => $composableBuilder(
+      column: $table.purchasePrice,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get priceVersionId => $composableBuilder(
       column: $table.priceVersionId,
       builder: (column) => ColumnOrderings(column));
@@ -6982,6 +7036,9 @@ class $$ProductsTableAnnotationComposer
 
   GeneratedColumn<int> get price =>
       $composableBuilder(column: $table.price, builder: (column) => column);
+
+  GeneratedColumn<int> get purchasePrice => $composableBuilder(
+      column: $table.purchasePrice, builder: (column) => column);
 
   GeneratedColumn<String> get priceVersionId => $composableBuilder(
       column: $table.priceVersionId, builder: (column) => column);
@@ -7172,6 +7229,7 @@ class $$ProductsTableTableManager extends RootTableManager<
             Value<String> name = const Value.absent(),
             Value<String?> categoryId = const Value.absent(),
             Value<int> price = const Value.absent(),
+            Value<int?> purchasePrice = const Value.absent(),
             Value<String> priceVersionId = const Value.absent(),
             Value<int> stock = const Value.absent(),
             Value<String> stockUnit = const Value.absent(),
@@ -7189,6 +7247,7 @@ class $$ProductsTableTableManager extends RootTableManager<
             name: name,
             categoryId: categoryId,
             price: price,
+            purchasePrice: purchasePrice,
             priceVersionId: priceVersionId,
             stock: stock,
             stockUnit: stockUnit,
@@ -7206,6 +7265,7 @@ class $$ProductsTableTableManager extends RootTableManager<
             required String name,
             Value<String?> categoryId = const Value.absent(),
             required int price,
+            Value<int?> purchasePrice = const Value.absent(),
             Value<String> priceVersionId = const Value.absent(),
             required int stock,
             Value<String> stockUnit = const Value.absent(),
@@ -7223,6 +7283,7 @@ class $$ProductsTableTableManager extends RootTableManager<
             name: name,
             categoryId: categoryId,
             price: price,
+            purchasePrice: purchasePrice,
             priceVersionId: priceVersionId,
             stock: stock,
             stockUnit: stockUnit,

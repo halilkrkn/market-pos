@@ -272,12 +272,13 @@ void main() {
           findsOneWidget,
         );
 
-        // Kullanıcı formda aktar butonuna basmadan ürün adı boş ve fiyat boş
+        // Kullanıcı formda aktar butonuna basmadan ürün adı, alış ve satış fiyatı boş
         final textFields = find.byType(TextFormField);
         expect(tester.widget<TextFormField>(textFields.at(0)).controller?.text, isEmpty);
         expect(tester.widget<TextFormField>(textFields.at(1)).controller?.text, isEmpty);
+        expect(tester.widget<TextFormField>(textFields.at(2)).controller?.text, isEmpty);
 
-        // Öneriyi forma aktar -> yalnızca ad/birim/kategori dolar; fiyat ve stok otomatik atanmaz!
+        // Öneriyi forma aktar -> yalnızca ad/birim/kategori dolar; alış, satış ve stok otomatik atanmaz!
         final applyBtn = find.byKey(const Key('off_apply_suggestion_button'));
         await tester.ensureVisible(applyBtn);
         await tester.pumpAndSettle();
@@ -293,27 +294,34 @@ void main() {
           isEmpty,
         );
         expect(
-          tester.widget<TextFormField>(textFields.at(3)).controller?.text,
+          tester.widget<TextFormField>(textFields.at(2)).controller?.text,
+          isEmpty,
+        );
+        expect(
+          tester.widget<TextFormField>(textFields.at(4)).controller?.text,
           '0',
         );
 
-        // Fiyat girmeden Kaydet denirse validation engellemeli (kullanıcı fiyatı belirler)
+        // Alış ve satış fiyatı girmeden Kaydet denirse validation engellemeli
         await tester.tap(find.text('Kaydet'));
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('Fiyat giriniz.'));
+        await tester.ensureVisible(find.text('Birim alış fiyatı zorunludur.'));
         await tester.pumpAndSettle();
+        expect(find.text('Birim alış fiyatı zorunludur.'), findsOneWidget);
         expect(find.text('Fiyat giriniz.'), findsOneWidget);
 
-        // Kullanıcı önerilen adı düzenleyip fiyat & başlangıç stoğunu elle girerek kaydeder
+        // Kullanıcı önerilen adı düzenleyip alış, satış fiyatı & başlangıç stoğunu elle girerek kaydeder
         await tester.ensureVisible(textFields.at(0));
         await tester.enterText(
           textFields.at(0),
           'Beypazarı Sade Soda 200ml',
         );
         await tester.ensureVisible(textFields.at(1));
-        await tester.enterText(textFields.at(1), '9.50');
-        await tester.ensureVisible(textFields.at(3));
-        await tester.enterText(textFields.at(3), '48');
+        await tester.enterText(textFields.at(1), '6.00');
+        await tester.ensureVisible(textFields.at(2));
+        await tester.enterText(textFields.at(2), '9.50');
+        await tester.ensureVisible(textFields.at(4));
+        await tester.enterText(textFields.at(4), '48');
         await tester.pumpAndSettle();
 
         await tester.tap(find.text('Kaydet'));
@@ -353,7 +361,7 @@ void main() {
         await tester.pumpAndSettle();
 
         final textFields = find.byType(TextFormField);
-        await tester.enterText(textFields.at(2), '8690001112223');
+        await tester.enterText(textFields.at(3), '8690001112223');
         await tester.pumpAndSettle();
 
         final lookupBtn = find.byKey(const Key('product_off_lookup_button'));
@@ -367,7 +375,8 @@ void main() {
 
         // Hata olmasına rağmen ürün elle eksiksiz oluşturulur
         await tester.enterText(textFields.at(0), 'Manuel Kahve 100g');
-        await tester.enterText(textFields.at(1), '85.00');
+        await tester.enterText(textFields.at(1), '55.00');
+        await tester.enterText(textFields.at(2), '85.00');
         await tester.pumpAndSettle();
 
         await tester.tap(find.text('Kaydet'));

@@ -456,7 +456,7 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
             },
           );
 
-    final desktopScrollFallback = showSummaryPanel && viewportHeight < 840;
+    final desktopScrollFallback = showSummaryPanel && viewportHeight < 1100;
 
     return Scaffold(
       backgroundColor: colors.background,
@@ -994,6 +994,22 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
                     tone: AppBadgeTone.info,
                     compact: true,
                   ),
+                  AppBadge(
+                    key: const Key('report_total_purchase_cost_badge'),
+                    label:
+                        'Alış Maliyeti: ${Money.formatCents(summary.totalPurchaseCostCents)}',
+                    tone: AppBadgeTone.warning,
+                    compact: true,
+                  ),
+                  AppBadge(
+                    key: const Key('report_estimated_gross_profit_badge'),
+                    label:
+                        'Tahmini Brüt Kâr: ${Money.formatCents(summary.estimatedGrossProfitCents)}',
+                    tone: summary.estimatedGrossProfitCents >= 0
+                        ? AppBadgeTone.success
+                        : AppBadgeTone.danger,
+                    compact: true,
+                  ),
                   for (final row in summary.vatBreakdown)
                     AppBadge(
                       label:
@@ -1003,6 +1019,124 @@ class _SalesHistoryScreenState extends ConsumerState<SalesHistoryScreen> {
                     ),
                 ],
               ),
+              if (summary.missingCostProductCount > 0) ...[
+                const SizedBox(height: MmsSpacing.xs),
+                Text(
+                  'Not: ${summary.missingCostProductCount} üründe alış fiyatı tanımlı olmadığı için maliyet ve kâr hesabına dahil edilmedi.',
+                  key: const Key('report_missing_cost_note'),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: colors.warningText,
+                  ),
+                ),
+              ],
+              if (summary.productBreakdown.isNotEmpty) ...[
+                const SizedBox(height: MmsSpacing.sm),
+                Divider(height: 1, color: colors.border),
+                const SizedBox(height: MmsSpacing.xs),
+                Text(
+                  'Ürün Bazlı Satış ve Kâr Özeti',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: colors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: MmsSpacing.xxs),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 150),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: summary.productBreakdown.length,
+                    separatorBuilder: (_, _) =>
+                        Divider(height: 1, color: colors.border),
+                    itemBuilder: (context, idx) {
+                      final row = summary.productBreakdown[idx];
+                      final purchaseLabel = row.unitPurchasePriceCents != null
+                          ? Money.formatCents(row.unitPurchasePriceCents!)
+                          : '—';
+                      final profitLabel = row.unitProfitCents != null
+                          ? Money.formatCents(row.unitProfitCents!)
+                          : '—';
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              flex: 3,
+                              child: Text(
+                                row.productName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: colors.textPrimary,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 2,
+                              child: Text(
+                                'Alış: $purchaseLabel',
+                                textAlign: TextAlign.right,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: colors.textSecondary,
+                                  fontFeatures: MmsTypography.tabularFigures,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 2,
+                              child: Text(
+                                'Satış: ${Money.formatCents(row.unitSalePriceCents)}',
+                                textAlign: TextAlign.right,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: colors.textSecondary,
+                                  fontFeatures: MmsTypography.tabularFigures,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 2,
+                              child: Text(
+                                'Kâr: $profitLabel',
+                                textAlign: TextAlign.right,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: row.unitProfitCents == null
+                                      ? colors.textTertiary
+                                      : (row.unitProfitCents! >= 0
+                                          ? colors.successText
+                                          : colors.dangerText),
+                                  fontFeatures: MmsTypography.tabularFigures,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 2,
+                              child: Text(
+                                Money.formatCents(row.netSalesTotalCents),
+                                textAlign: TextAlign.right,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.textPrimary,
+                                  fontFeatures: MmsTypography.tabularFigures,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
               if (_lastExportedCsvPath != null) ...[
                 const SizedBox(height: MmsSpacing.xs),
                 Text(

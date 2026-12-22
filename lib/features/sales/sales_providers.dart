@@ -91,6 +91,9 @@ final salesReportSummaryProvider = FutureProvider<SalesReportSummary>((
             productName: ri.productId,
             vatRate: data.productVatRates[ri.productId] ?? 20,
             grossTotalCents: ri.refundAmount,
+            quantityMilli: ri.quantity,
+            unitPriceCents: ri.unitPrice,
+            unitPurchasePriceCents: data.productPurchasePrices[ri.productId],
           ),
         );
       }
@@ -110,6 +113,10 @@ final salesReportSummaryProvider = FutureProvider<SalesReportSummary>((
               productName: item.productNameSnapshot,
               vatRate: data.productVatRates[item.productId] ?? 20,
               grossTotalCents: item.totalPrice,
+              quantityMilli: item.quantity,
+              unitPriceCents: item.unitPrice,
+              unitPurchasePriceCents:
+                  data.productPurchasePrices[item.productId],
             ),
         ],
         refundedItems: refundLineInputs,

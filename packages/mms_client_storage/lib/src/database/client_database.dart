@@ -26,6 +26,7 @@ class LocalProducts extends Table {
   TextColumn get name => text()();
   TextColumn get categoryId => text().nullable().references(LocalCategories, #id)(); // Kategori ilişkisi
   IntColumn get price => integer()(); // Kuruş bazlı birim satış fiyatı (Ör: 200 TL/kg = 20000 kuruş) - Floating point YASAK
+  IntColumn get purchasePrice => integer().nullable()(); // v5: Kuruş bazlı kalıcı birim alış fiyatı (nullable)
   TextColumn get priceVersionId => text().withDefault(const Constant('pv_init'))(); // S5A-3: Fiyat sürüm kimliği
   IntColumn get stock => integer()(); // Milli-birim bazlı stok miktarı (1000 = 1 adet/kg/L, 500 = 0.5 kg)
   TextColumn get stockUnit => text().withDefault(const Constant('adet'))(); // 'adet', 'kg', 'g', 'l', 'ml', 'paket', 'kutu'
@@ -253,7 +254,7 @@ class ClientDatabase extends _$ClientDatabase {
   }
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -280,6 +281,7 @@ class ClientDatabase extends _$ClientDatabase {
               'ALTER TABLE client_sync_states ADD COLUMN last_sales_sync_at INTEGER;',
             );
           }
+          await _ensureV5ProductPurchasePriceColumn();
         },
         onCreate: (m) async {
           await m.createAll();
@@ -346,6 +348,50 @@ class ClientDatabase extends _$ClientDatabase {
               'CREATE INDEX IF NOT EXISTS idx_stock_movements_product ON local_stock_movements (product_id, created_at DESC);',
             );
           }
+          if (from < 5) {
+            await _ensureV5ProductPurchasePriceColumn(forceBackfill: true);
+          }
         },
       );
+
+  /// v4 -> v5: Ürün bazlı kalıcı `purchase_price` sütunu (additive, veri silmez).
+  /// Sütun yeni eklendiğinde veya `forceBackfill == true` olduğunda, daha önce
+  /// `local_stock_movements` üzerinde alış fiyatı kaydedilmiş ürünlerin en son
+  /// alış fiyatı `local_products.purchase_price` alanına otomatik kopyalanır.
+  Future<void> _ensureV5ProductPurchasePriceColumn({
+    bool forceBackfill = false,
+  }) async {
+    final prodCols = (await customSelect(
+      "PRAGMA table_info('local_products');",
+    ).get())
+        .map((row) => row.data['name'] as String)
+        .toSet();
+    var addedColumn = false;
+    if (!prodCols.contains('purchase_price')) {
+      await customStatement(
+        'ALTER TABLE local_products ADD COLUMN purchase_price INTEGER;',
+      );
+      addedColumn = true;
+    }
+    if (addedColumn || forceBackfill) {
+      await customStatement('''
+        UPDATE local_products
+        SET purchase_price = (
+          SELECT m.purchase_price
+          FROM local_stock_movements m
+          WHERE m.product_id = local_products.id
+            AND m.purchase_price IS NOT NULL
+          ORDER BY m.created_at DESC, m.rowid DESC
+          LIMIT 1
+        )
+        WHERE purchase_price IS NULL
+          AND EXISTS (
+            SELECT 1
+            FROM local_stock_movements m
+            WHERE m.product_id = local_products.id
+              AND m.purchase_price IS NOT NULL
+          );
+      ''');
+    }
+  }
 }

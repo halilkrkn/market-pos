@@ -404,8 +404,8 @@ void main() {
         expect(find.text('Fiş Detay'), findsNWidgets(2));
         expect(find.text('sale_win_001'), findsOneWidget);
         expect(find.text('sale_win_002'), findsOneWidget);
-        expect(find.text('45.00 TL'), findsOneWidget);
-        expect(find.text('120.00 TL'), findsOneWidget);
+        expect(find.text('45.00 TL'), findsWidgets); // Fiş kartı + ürün bazlı özet
+        expect(find.text('120.00 TL'), findsWidgets); // Fiş kartı + ürün bazlı özet
         expect(find.text('165.00 TL'), findsWidgets); // Brüt ve Net KPI
         expect(tester.takeException(), isNull);
       },

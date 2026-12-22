@@ -837,6 +837,7 @@ class _TrackedClientStorageRepository extends ClientStorageRepository {
   Future<LocalProduct> createProduct({
     required String name,
     required int price,
+    int? purchasePrice,
     String? barcode,
     String? categoryId,
     int initialStock = 0,
@@ -852,6 +853,7 @@ class _TrackedClientStorageRepository extends ClientStorageRepository {
         () => _delegate.createProduct(
           name: name,
           price: price,
+          purchasePrice: purchasePrice,
           barcode: barcode,
           categoryId: categoryId,
           initialStock: initialStock,
@@ -870,6 +872,8 @@ class _TrackedClientStorageRepository extends ClientStorageRepository {
     required String id,
     String? name,
     int? price,
+    int? purchasePrice,
+    bool clearPurchasePrice = false,
     String? categoryId,
     String? barcode,
     bool clearBarcode = false,
@@ -887,6 +891,8 @@ class _TrackedClientStorageRepository extends ClientStorageRepository {
           id: id,
           name: name,
           price: price,
+          purchasePrice: purchasePrice,
+          clearPurchasePrice: clearPurchasePrice,
           categoryId: categoryId,
           barcode: barcode,
           clearBarcode: clearBarcode,

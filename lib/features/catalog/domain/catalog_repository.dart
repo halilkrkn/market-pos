@@ -30,6 +30,7 @@ abstract interface class CatalogRepository {
   Future<LocalProduct> createProduct({
     required String name,
     required int price,
+    int? purchasePrice,
     String? barcode,
     String? categoryId,
     int initialStock = 0,
@@ -45,6 +46,8 @@ abstract interface class CatalogRepository {
     required String id,
     String? name,
     int? price,
+    int? purchasePrice,
+    bool clearPurchasePrice = false,
     String? categoryId,
     String? barcode,
     bool clearBarcode = false,

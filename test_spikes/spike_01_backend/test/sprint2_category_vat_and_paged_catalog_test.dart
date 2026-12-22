@@ -163,7 +163,7 @@ void main() {
         raw.close();
 
         final db = SpikeDatabase(dbFile);
-        expect(db.schemaVersion, equals(5));
+        expect(db.schemaVersion, equals(6));
 
         final products = await db.select(db.products).get();
         expect(products, hasLength(1));

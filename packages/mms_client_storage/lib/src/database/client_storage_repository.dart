@@ -800,6 +800,7 @@ class ClientStorageRepository {
                 prod = prod.copyWith(
                   name: Value(local.name),
                   price: Value(local.price),
+                  purchasePrice: Value(local.purchasePrice),
                   priceVersionId: Value(local.priceVersionId),
                   barcode: Value(currentPrimaryBarcodeByProductId[prodId]),
                   categoryId: Value(local.categoryId),
@@ -1934,6 +1935,7 @@ class ClientStorageRepository {
         refundsBySaleId: {},
         refundItemsByRefundId: {},
         productVatRates: {},
+        productPurchasePrices: {},
       );
     }
 
@@ -1982,6 +1984,7 @@ class ClientStorageRepository {
     }
 
     final productVatRates = <String, int>{};
+    final productPurchasePrices = <String, int?>{};
     final prodIdList = productIds.toList();
     for (var i = 0; i < prodIdList.length; i += chunkSize) {
       final chunk = prodIdList.sublist(
@@ -1993,6 +1996,7 @@ class ClientStorageRepository {
           .get();
       for (final p in prods) {
         productVatRates[p.id] = p.vatRate;
+        productPurchasePrices[p.id] = p.purchasePrice;
       }
     }
 
@@ -2002,6 +2006,7 @@ class ClientStorageRepository {
       refundsBySaleId: refundsBySaleId,
       refundItemsByRefundId: refundItemsByRefundId,
       productVatRates: productVatRates,
+      productPurchasePrices: productPurchasePrices,
     );
   }
 
@@ -2608,6 +2613,7 @@ class ClientStorageRepository {
   Future<LocalProduct> createProduct({
     required String name,
     required int price, // Kuruş bazlı (> 0)
+    int? purchasePrice, // Kuruş bazlı kalıcı alış fiyatı (products satırına yazılır)
     String? barcode,
     String? categoryId,
     int initialStock = 0, // Milli-birim (1000 = 1 adet)
@@ -2617,16 +2623,18 @@ class ClientStorageRepository {
     int conversionFactorDenominator = 1,
     int vatRate = 20,
     int?
-        initialPurchasePrice, // Kuruş, stok birimi başına (BASLANGIC_STOK hareketine yazılır)
+        initialPurchasePrice, // Geriye dönük uyumluluk: purchasePrice verilmezse kullanılır
     String? deviceId,
   }) async {
     final trimName = name.trim();
     if (trimName.isEmpty) {
       throw ArgumentError('Ürün adı boş olamaz (BR-PROD-01).');
     }
-    if (initialPurchasePrice != null &&
-        (initialPurchasePrice < 0 || initialPurchasePrice > _maxAmountCents)) {
-      throw ArgumentError('Alış fiyatı geçersiz: $initialPurchasePrice');
+    final effectivePurchasePrice = purchasePrice ?? initialPurchasePrice;
+    if (effectivePurchasePrice != null &&
+        (effectivePurchasePrice < 0 ||
+            effectivePurchasePrice > _maxAmountCents)) {
+      throw ArgumentError('Alış fiyatı geçersiz: $effectivePurchasePrice');
     }
     if (price <= 0) {
       throw ArgumentError(
@@ -2667,6 +2675,7 @@ class ClientStorageRepository {
         name: Value(trimName),
         categoryId: Value(categoryId),
         price: Value(price),
+        purchasePrice: Value(effectivePurchasePrice),
         priceVersionId: Value(priceVersionId),
         stock: Value(initialStock),
         stockUnit: Value(stockUnit),
@@ -2720,7 +2729,7 @@ class ClientStorageRepository {
                 unit: Value(stockUnit),
                 movementType: const Value('BASLANGIC_STOK'),
                 referenceId: Value(prodId),
-                purchasePrice: Value(initialPurchasePrice),
+                purchasePrice: Value(effectivePurchasePrice),
                 createdAt: Value(now),
               ),
             );
@@ -2749,6 +2758,8 @@ class ClientStorageRepository {
     required String id,
     String? name,
     int? price, // Kuruş (> 0)
+    int? purchasePrice, // Kuruş (>= 0)
+    bool clearPurchasePrice = false,
     String? categoryId,
     String? barcode,
     bool clearBarcode = false,
@@ -2761,6 +2772,10 @@ class ClientStorageRepository {
     String? priceChangeReason,
     String? deviceId,
   }) async {
+    if (purchasePrice != null &&
+        (purchasePrice < 0 || purchasePrice > _maxAmountCents)) {
+      throw ArgumentError('Alış fiyatı geçersiz: $purchasePrice');
+    }
     final now = DateTime.now();
 
     return await db.transaction(() async {
@@ -2906,6 +2921,11 @@ class ClientStorageRepository {
               ? Value(name.trim())
               : const Value.absent(),
           price: price != null ? Value(price) : const Value.absent(),
+          purchasePrice: clearPurchasePrice
+              ? const Value(null)
+              : (purchasePrice != null
+                  ? Value(purchasePrice)
+                  : const Value.absent()),
           priceVersionId: Value(newPriceVersionId),
           categoryId:
               categoryId != null ? Value(categoryId) : const Value.absent(),
@@ -3093,6 +3113,7 @@ class ClientStorageRepository {
             'barcode': effectiveBarcode,
             'category_id': product.categoryId,
             'price': effectivePrice,
+            'purchase_price': product.purchasePrice,
             'price_version_id': effectivePriceVersionId,
             'stock': preservedStock,
             'stock_unit': effectiveStockUnit,
@@ -3165,6 +3186,7 @@ class ClientStorageRepository {
         'barcode': effectiveBarcode,
         'category_id': product.categoryId,
         'price': product.price,
+        'purchase_price': product.purchasePrice,
         'price_version_id': product.priceVersionId,
         'stock': product.stock,
         'stock_unit': product.stockUnit,

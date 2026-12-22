@@ -126,6 +126,7 @@ extension _CatalogRoutes on SpikeServer {
           'name': p.name,
           'category_id': p.categoryId,
           'price': p.price,
+          'purchase_price': p.purchasePrice,
           'price_version_id': p.priceVersionId,
           'stock': p.stock,
           'stock_unit': p.stockUnit,
@@ -391,6 +392,27 @@ extension _CatalogRoutes on SpikeServer {
         );
       }
 
+      final hasPurchasePriceField = productData.containsKey('purchase_price');
+      int? incomingPurchasePrice;
+      if (hasPurchasePriceField && productData['purchase_price'] != null) {
+        final rawPurchase = productData['purchase_price'];
+        if (rawPurchase is! int ||
+            rawPurchase < 0 ||
+            rawPurchase > 100000000000) {
+          return Response(
+            400,
+            body: jsonEncode({
+              'error': 'BAD_REQUEST',
+              'code': 'ERR_INVALID_PURCHASE_PRICE',
+              'message':
+                  'purchase_price negatif olmayan bir kuruş tamsayısı olmalıdır.',
+            }),
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        incomingPurchasePrice = rawPurchase;
+      }
+
       int? incomingVatRate;
       if (productData.containsKey('vat_rate') &&
           productData['vat_rate'] != null) {
@@ -647,12 +669,16 @@ extension _CatalogRoutes on SpikeServer {
                 }
               }
 
+              final effectivePurchasePrice = hasPurchasePriceField
+                  ? incomingPurchasePrice
+                  : existingProduct.purchasePrice;
               await (db.update(db.products)..where((p) => p.id.equals(prodId))).write(
                 ProductsCompanion(
                   name: Value(name),
                   barcode: Value(effectiveBarcode),
                   categoryId: Value(effectiveCategoryId),
                   price: Value(price),
+                  purchasePrice: Value(effectivePurchasePrice),
                   priceVersionId: Value(priceVersionId),
                   // Faz 7A (Owner onayı 21.11.2026): Mevcut ürünün stoğu istemcinin mutlak
                   // (bayat olabilecek) değeriyle EZİLMEZ. Stok yalnızca hareketlerle değişir:
@@ -704,6 +730,9 @@ extension _CatalogRoutes on SpikeServer {
                   name: Value(name),
                   categoryId: Value(effectiveCategoryId),
                   price: Value(price),
+                  purchasePrice: Value(
+                    hasPurchasePriceField ? incomingPurchasePrice : null,
+                  ),
                   priceVersionId: Value(priceVersionId),
                   stock: Value(productData['stock'] as int? ?? 0),
                   stockUnit: Value(productData['stock_unit'] as String? ?? 'adet'),

@@ -135,7 +135,7 @@ void main() {
         final dbService = await LocalDatabaseService.initialize(
           customPath: dbPath,
         );
-        expect(dbService.database.schemaVersion, 4);
+        expect(dbService.database.schemaVersion, 5);
         await dbService.repository.initializeDevice(setup.deviceId);
 
         await dbService.repository.upsertProducts(
@@ -236,7 +236,7 @@ void main() {
         expect(restore.backupId, backup.backupId);
         expect(File(restore.safetyBackupPath).existsSync(), isTrue);
         expect(dbService.isClosed, isFalse);
-        expect(dbService.database.schemaVersion, 4);
+        expect(dbService.database.schemaVersion, 5);
         expect(await dbService.getLocalProductsCount(), 1);
         expect(await dbService.getLocalSalesCount(), 1);
         // Faz 7A / ADR-BAK-03: Yedekten SONRA oluşan ve Hub'a ulaşmamış PRODUCT_UPSERT

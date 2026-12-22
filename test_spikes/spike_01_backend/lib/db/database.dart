@@ -27,6 +27,7 @@ class Products extends Table {
   TextColumn get name => text()();
   TextColumn get categoryId => text().nullable().references(Categories, #id)();
   IntColumn get price => integer()(); // kuruş bazlı tamsayı (1000 = 10.00 TL)
+  IntColumn get purchasePrice => integer().nullable()(); // v6: kalıcı birim alış fiyatı (kuruş, nullable)
   TextColumn get priceVersionId => text().withDefault(const Constant('pv_init'))(); // S5A-3: Fiyat sürüm kimliği
   IntColumn get stock => integer()(); // stock_unit bazlı tamsayı (scale=1000)
   TextColumn get stockUnit => text().withDefault(const Constant('adet'))(); // 'adet', 'kg', 'g', 'l', 'ml'
@@ -250,7 +251,7 @@ class SpikeDatabase extends _$SpikeDatabase {
   }
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -260,6 +261,7 @@ class SpikeDatabase extends _$SpikeDatabase {
           await _upgradeV1ToV2();
           await _ensureV4ProductBarcodesTable();
           await _ensureV5CategoriesAndVatColumns();
+          await _ensureV6ProductPurchasePriceColumn();
         },
         onUpgrade: (m, from, to) async {
           if (from < 2) {
@@ -276,6 +278,9 @@ class SpikeDatabase extends _$SpikeDatabase {
             await m.createTable(categories);
             await m.addColumn(products, products.categoryId);
             await m.addColumn(products, products.vatRate);
+          }
+          if (from < 6) {
+            await _ensureV6ProductPurchasePriceColumn(forceBackfill: true);
           }
         },
         beforeOpen: (details) async {
@@ -301,8 +306,46 @@ class SpikeDatabase extends _$SpikeDatabase {
           await _ensureV3StockMovementColumns();
           await _ensureV4ProductBarcodesTable();
           await _ensureV5CategoriesAndVatColumns();
+          await _ensureV6ProductPurchasePriceColumn();
         },
       );
+
+  /// Hub v5 -> v6: Ürün bazlı kalıcı `purchase_price` sütunu (additive, veri koruyucu).
+  /// Sütun yeni eklendiğinde veya `forceBackfill == true` olduğunda `stock_movements`
+  /// içindeki en son alış fiyatı `products.purchase_price` alanına backfill edilir.
+  Future<void> _ensureV6ProductPurchasePriceColumn({
+    bool forceBackfill = false,
+  }) async {
+    final prodCols = await customSelect("PRAGMA table_info('products');").get();
+    final prodColNames = prodCols.map((c) => c.data['name'].toString()).toSet();
+    var addedColumn = false;
+    if (!prodColNames.contains('purchase_price')) {
+      await customStatement(
+        'ALTER TABLE products ADD COLUMN purchase_price INTEGER;',
+      );
+      addedColumn = true;
+    }
+    if (addedColumn || forceBackfill) {
+      await customStatement('''
+        UPDATE products
+        SET purchase_price = (
+          SELECT m.purchase_price
+          FROM stock_movements m
+          WHERE m.product_id = products.id
+            AND m.purchase_price IS NOT NULL
+          ORDER BY m.created_at DESC, m.rowid DESC
+          LIMIT 1
+        )
+        WHERE purchase_price IS NULL
+          AND EXISTS (
+            SELECT 1
+            FROM stock_movements m
+            WHERE m.product_id = products.id
+              AND m.purchase_price IS NOT NULL
+          );
+      ''');
+    }
+  }
 
   /// Hub v4 -> v5 (MMS-001): Kategoriler ve ürün KDV/kategori sütunları için
   /// idempotent güvence (restore edilen eski yedeklerde de güvenli çalışır).

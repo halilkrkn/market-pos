@@ -84,7 +84,11 @@ class _ProductEditDialogState extends ConsumerState<ProductEditDialog> {
       text: p != null ? '${p.stock ~/ 1000}' : '0',
     );
     _priceChangeReasonController = TextEditingController();
-    _purchasePriceController = TextEditingController();
+    _purchasePriceController = TextEditingController(
+      text: p?.purchasePrice != null
+          ? Money.formatCentsInput(p!.purchasePrice!)
+          : '',
+    );
 
     if (p != null) {
       _selectedCategoryId = p.categoryId;
@@ -257,15 +261,30 @@ class _ProductEditDialogState extends ConsumerState<ProductEditDialog> {
     final parsedStockInt = int.tryParse(_stockController.text.trim()) ?? 0;
     final initialStockMilli = parsedStockInt * 1000;
 
-    // Faz 2 §4.2: Opsiyonel birim alış fiyatı (başlangıç stok hareketine yazılır)
+    // Yeni ürünlerde birim alış fiyatı zorunludur (> 0).
+    // Düzenleme modunda opsiyoneldir; girilmişse > 0 olmalıdır, boş bırakılırsa mevcut temizlenir.
     int? purchasePriceCents;
     final purchaseText = _purchasePriceController.text.trim();
-    if (!isEditing && purchaseText.isNotEmpty) {
+    if (!isEditing) {
       purchasePriceCents = Money.tryParseLiraToCents(purchaseText);
-      if (purchasePriceCents == null || purchasePriceCents < 0) {
+      if (purchaseText.isEmpty ||
+          purchasePriceCents == null ||
+          purchasePriceCents <= 0) {
         AppSnackbar.show(
           context,
-          message: 'Alış fiyatı geçersiz. Örnek: 7,50',
+          message:
+              'Lütfen geçerli ve sıfırdan büyük bir birim alış fiyatı giriniz.',
+          tone: AppBadgeTone.danger,
+        );
+        return;
+      }
+    } else if (purchaseText.isNotEmpty) {
+      purchasePriceCents = Money.tryParseLiraToCents(purchaseText);
+      if (purchasePriceCents == null || purchasePriceCents <= 0) {
+        AppSnackbar.show(
+          context,
+          message:
+              'Lütfen geçerli ve sıfırdan büyük bir birim alış fiyatı giriniz.',
           tone: AppBadgeTone.danger,
         );
         return;
@@ -281,10 +300,19 @@ class _ProductEditDialogState extends ConsumerState<ProductEditDialog> {
       final trimmedBarcode = _barcodeController.text.trim();
       final hadPrimaryBarcode =
           (widget.product!.barcode?.trim().isNotEmpty ?? false);
+      final currentPurchasePrice = widget.product!.purchasePrice;
+      final clearPurchasePrice =
+          purchaseText.isEmpty && currentPurchasePrice != null;
+      final updatedPurchasePrice = purchaseText.isNotEmpty &&
+              purchasePriceCents != currentPurchasePrice
+          ? purchasePriceCents
+          : null;
       success = await ref.read(catalogProvider.notifier).updateProduct(
             id: widget.product!.id,
             name: _nameController.text.trim(),
             price: parsedPriceCents,
+            purchasePrice: updatedPurchasePrice,
+            clearPurchasePrice: clearPurchasePrice,
             categoryId: _selectedCategoryId,
             barcode: trimmedBarcode.isEmpty ? null : trimmedBarcode,
             clearBarcode: hadPrimaryBarcode && trimmedBarcode.isEmpty,
@@ -300,6 +328,7 @@ class _ProductEditDialogState extends ConsumerState<ProductEditDialog> {
       success = await ref.read(catalogProvider.notifier).createProduct(
             name: _nameController.text.trim(),
             price: parsedPriceCents,
+            purchasePrice: purchasePriceCents,
             barcode: _barcodeController.text.trim().isEmpty
                 ? null
                 : _barcodeController.text.trim(),
@@ -522,10 +551,27 @@ class _ProductEditDialogState extends ConsumerState<ProductEditDialog> {
         color: colors.textPrimary,
         fontFeatures: MmsTypography.tabularFigures,
       ),
-      decoration: const InputDecoration(
-        labelText: 'Birim Alış Fiyatı (TL, opsiyonel)',
-        hintText: 'Örn: 7,50',
+      decoration: InputDecoration(
+        labelText: isEditing
+            ? 'Birim Alış Fiyatı (TL)'
+            : 'Birim Alış Fiyatı (TL, Zorunlu)',
+        hintText: 'Örn: 18.50',
+        suffixText: 'TL',
       ),
+      validator: (val) {
+        final trimmed = val?.trim() ?? '';
+        if (trimmed.isEmpty) {
+          if (!isEditing) {
+            return 'Birim alış fiyatı zorunludur.';
+          }
+          return null;
+        }
+        final cents = Money.tryParseLiraToCents(trimmed);
+        if (cents == null || cents <= 0) {
+          return 'Geçerli bir alış fiyatı (> 0) giriniz.';
+        }
+        return null;
+      },
     );
 
     final vatDropdown = DropdownButtonFormField<int>(
@@ -555,6 +601,8 @@ class _ProductEditDialogState extends ConsumerState<ProductEditDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               nameField,
+              const SizedBox(height: MmsSpacing.md),
+              purchasePriceField,
               const SizedBox(height: MmsSpacing.md),
               if (isNarrow) ...[
                 priceField,
@@ -657,8 +705,6 @@ class _ProductEditDialogState extends ConsumerState<ProductEditDialog> {
                 if (!isEditing) ...[
                   stockField,
                   const SizedBox(height: MmsSpacing.md),
-                  purchasePriceField,
-                  const SizedBox(height: MmsSpacing.md),
                 ],
                 vatDropdown,
               ] else ...[
@@ -671,10 +717,6 @@ class _ProductEditDialogState extends ConsumerState<ProductEditDialog> {
                     Expanded(child: vatDropdown),
                   ],
                 ),
-                if (!isEditing) ...[
-                  const SizedBox(height: MmsSpacing.md),
-                  purchasePriceField,
-                ],
               ],
               if (isEditing) ...[
                 const SizedBox(height: MmsSpacing.md),

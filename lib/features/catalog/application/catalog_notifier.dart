@@ -167,6 +167,7 @@ class CatalogNotifier extends StateNotifier<CatalogState> {
   Future<bool> createProduct({
     required String name,
     required int price,
+    int? purchasePrice,
     String? barcode,
     String? categoryId,
     int initialStock = 0,
@@ -180,6 +181,7 @@ class CatalogNotifier extends StateNotifier<CatalogState> {
       await _repository.createProduct(
         name: name,
         price: price,
+        purchasePrice: purchasePrice,
         barcode: barcode,
         categoryId: categoryId,
         initialStock: initialStock,
@@ -214,6 +216,8 @@ class CatalogNotifier extends StateNotifier<CatalogState> {
     required String id,
     String? name,
     int? price,
+    int? purchasePrice,
+    bool clearPurchasePrice = false,
     String? categoryId,
     String? barcode,
     bool clearBarcode = false,
@@ -229,6 +233,8 @@ class CatalogNotifier extends StateNotifier<CatalogState> {
         id: id,
         name: name,
         price: price,
+        purchasePrice: purchasePrice,
+        clearPurchasePrice: clearPurchasePrice,
         categoryId: categoryId,
         barcode: barcode,
         clearBarcode: clearBarcode,
